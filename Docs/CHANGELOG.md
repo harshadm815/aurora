@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.58.1 — Tidier reply drafts (2026-11-19)
+
+### Changed
+- Reply drafts get their punctuation and capitals tidied, without changing your words: "i" → "I",
+  missing apostrophes ("dont", "im", "cant", "ill check" → "don't", "I'm", "can't", "I'll check"),
+  a capital at the start of each sentence and on weekdays and months, one space after commas and
+  full stops and none before them, "!!" and ".." reduced to one, a comma after an opening "yes" or
+  "thanks" before a new clause, and a question mark when the sentence is a question. Email
+  addresses, links, numbers and times are left exactly as typed; ambiguous words ("its", "may",
+  "ill" on its own) aren't guessed at.
+
 ## 0.58.0 — Email replies, one yes per email (2026-11-18)
 
 ### Added

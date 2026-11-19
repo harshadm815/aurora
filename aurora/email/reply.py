@@ -50,13 +50,73 @@ class Draft:
         return "\n".join(lines)
 
 
+# Common words typed without their apostrophe. Ambiguous ones ("ill", "were", "id", "its", "well") are left alone.
+_APOSTROPHES = {
+    "dont": "don't", "cant": "can't", "wont": "won't", "didnt": "didn't", "doesnt": "doesn't", "isnt": "isn't",
+    "arent": "aren't", "wasnt": "wasn't", "werent": "weren't", "havent": "haven't", "hasnt": "hasn't",
+    "hadnt": "hadn't", "couldnt": "couldn't", "wouldnt": "wouldn't", "shouldnt": "shouldn't", "mustnt": "mustn't",
+    "im": "I'm", "ive": "I've", "youre": "you're", "youve": "you've", "youll": "you'll", "theyre": "they're",
+    "theyve": "they've", "thats": "that's", "theres": "there's", "whats": "what's", "lets": "let's",
+    "shes": "she's", "hes": "he's", "itll": "it'll", "wouldve": "would've", "couldve": "could've",
+    "shouldve": "should've",
+}
+# "yes i will" → "Yes, I will"; only before a new clause, so "thanks for the slides" and "no problem" stay as typed.
+_OPENERS = re.compile(r"^(yes|no|sure|okay|ok|thanks|thank you|sorry|alright)\s+(?=(?:I|I'm|I'll|I've|I'd|we|we'll|"
+                      r"you|it|it's|that|that's|this|thanks|thank|please|see|let's|sounds)\b)", re.I)
+_PROPER = {day: day.capitalize() for day in (
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "january", "february", "april",
+    "june", "july", "august", "september", "october", "november", "december")}   # "may" and "march" are also words
+_QUESTION = re.compile(r"^(who|what|when|where|why|how|which|whose|is|are|am|was|were|do|does|did|can|could|will|"
+                       r"would|should|shall|may|might|have|has|had)\b", re.I)
+_KEEP = re.compile(r"\S+@\S+|https?://\S+|www\.\S+|\d[\d.,:]*\d")          # addresses, links, numbers, times
+
+
+def tidy(text: str) -> str:
+    """Punctuation and capitals only: your words stay your words (nothing added but apostrophes, capitals,
+    commas after an opening "yes"/"thanks", and the sentence's final full stop or question mark)."""
+    kept = []
+
+    def hold(match):
+        kept.append(match.group(0))
+        return f"\x00{len(kept) - 1}\x00"
+
+    text = _KEEP.sub(hold, " ".join(text.split()))
+    text = re.sub(r"\s+([,.!?;:])", r"\1", text)                     # no space before punctuation
+    text = re.sub(r"([,;:])(?=[^\s\x00])", r"\1 ", text)              # one space after commas
+    text = re.sub(r"([.!?])(?=[A-Za-z])", r"\1 ", text)                # and after a full stop
+    text = re.sub(r",{2,}", ",", text)
+    text = re.sub(r"(?<!\.)\.\.(?!\.)", ".", text)                      # ".." → "." ("..." stays)
+    text = re.sub(r"([!?])\1+", r"\1", text)                           # "!!" → "!"
+    text = re.sub(r"\b(i)\b(?!\x00)", "I", text)                       # i → I
+    text = re.sub(r"\bi('(?:m|ll|ve|d))\b", lambda m: "I" + m.group(1).lower(), text, flags=re.I)
+
+    def apostrophe(match):
+        word = match.group(0)
+        fixed = _APOSTROPHES.get(word.lower()) or _PROPER.get(word.lower())
+        if fixed is None:
+            return word
+        return fixed if not word[0].isupper() or fixed[0] == "I" else fixed[0].upper() + fixed[1:]
+
+    text = re.sub(r"\b[A-Za-z]+\b", apostrophe, text)
+    text = re.sub(r"\bill(?= (?:be|check|send|call|come|see|let|get|do|try|look|reply|have|need|make|take|ask|join|"
+                  r"share|update|confirm|bring|keep|go|meet|write|email|text|attend)\b)", "I'll", text, flags=re.I)
+    sentences = [part for part in re.split(r"(?:(?<=[!?])|(?<=[^.]\.))\s+", text) if part]
+    fixed = []
+    for sentence in sentences:
+        sentence = sentence.strip()
+        sentence = _OPENERS.sub(lambda m: m.group(1) + ", ", sentence)
+        sentence = sentence[0].upper() + sentence[1:] if sentence and sentence[0].isalpha() else sentence
+        if sentence and sentence[-1] not in ".!?…\"'”)":
+            sentence += "?" if _QUESTION.match(sentence) else "."
+        fixed.append(sentence)
+    text = " ".join(fixed)
+    return re.sub(r"\x00(\d+)\x00", lambda m: kept[int(m.group(1))], text)
+
+
 def words(instruction: str) -> str:
-    """Your words for the reply: "saying that I will attend" → "I will attend." """
+    """Your words for the reply, tidied: "saying that i dont know yet" → "I don't know yet." """
     text = _LEAD.sub("", instruction.strip()).strip().strip("\"“”'")
-    if not text:
-        return ""
-    text = text[0].upper() + text[1:]
-    return text if text[-1] in ".!?" else text + "."
+    return tidy(text) if text else ""
 
 
 def draft(original, instruction: str, me: str, signature: str = "") -> Draft:

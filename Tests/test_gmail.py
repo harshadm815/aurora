@@ -543,6 +543,28 @@ def test_reply_words_come_from_you():
     assert words("say thanks, I'll send it tomorrow!") == "Thanks, I'll send it tomorrow!"
 
 
+def test_reply_punctuation_is_tidied():
+    assert words("saying yes i will come tomorrow") == "Yes, I will come tomorrow."
+    assert words("saying that i dont know yet ,but ill check") == "I don't know yet, but I'll check."
+    assert words("thanks for the slides!i will review them") == "Thanks for the slides! I will review them."
+    assert words("sure.see you at the meeting") == "Sure. See you at the meeting."
+    assert words("i'm sorry i cant make it on tuesday") == "I'm sorry I can't make it on Tuesday."
+    assert words("can you send it by 10:30 tomorrow") == "Can you send it by 10:30 tomorrow?"
+    assert words("thanks!!  see you  soon..") == "Thanks! See you soon."
+
+
+def test_reply_tidying_leaves_your_words_alone():
+    assert words("great job") == "Great job."                               # no comma pushed in
+    assert words("no problem") == "No problem."
+    assert words("i feel ill today") == "I feel ill today."                 # "ill" stays a word
+    assert words("see you in may") == "See you in may."                     # "may" could be the verb
+    assert words("the fee is 10,000 rupees") == "The fee is 10,000 rupees."
+    assert words("mail alex@example.com or see https://example.com/a,b") == \
+        "Mail alex@example.com or see https://example.com/a,b."
+    assert words("Its fine") == "Its fine."                                 # ambiguous, not guessed
+    assert words("well... maybe") == "Well... maybe."
+
+
 def test_nothing_is_sent_without_your_yes_to_that_exact_message():
     client, _, tool = _reply_tools()
     result = tool.execute(request="Reply to email 1 saying that I will send them tonight")

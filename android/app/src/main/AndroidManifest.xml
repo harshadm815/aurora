@@ -15,6 +15,13 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- Calls with AURORA through Android's call system (never the phone network). -->
     <uses-permission android:name="android.permission.MANAGE_OWN_CALLS" />
+    <!-- Call screening (Screening.kt), only once you switch it on in Control: who's calling (number and
+         contact), the two texts to callers, and the caller's reply. AURORA never hears or records calls. -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
 
     <application
         android:allowBackup="false"
@@ -90,6 +97,27 @@
         <!-- The phone's own reminder alarms (Alarms.kt): only Android's alarm service sends these. -->
         <receiver
             android:name=".AlarmReceiver"
+            android:exported="false" />
+
+        <!-- Call screening: Android's own broadcasts only (each sent only to apps holding the permission). -->
+        <receiver
+            android:name=".CallWatch"
+            android:exported="true"
+            android:permission="android.permission.READ_PHONE_STATE">
+            <intent-filter>
+                <action android:name="android.intent.action.PHONE_STATE" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".SmsArrived"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter>
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".SmsSent"
             android:exported="false" />
 
         <receiver

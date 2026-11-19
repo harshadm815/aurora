@@ -42,6 +42,8 @@ class MainActivity : Activity(), Live.Listener {
         const val OPEN = "open"                        // "email_report": open it (from its notification)
         private const val PICK_FILE = 7
         private const val MIC_FOR_CALL = 4
+        private const val SCREENING = 5
+        private const val PICK_FAMILY = 8
         private const val QUEUED = "⏳ Kept on this phone. AURORA gets it as soon as your PC is back, and the reply comes as a notification."
         private const val NEEDS_PC = "⏳ That needs your PC, so it's kept on this phone and goes to AURORA as soon as your PC is back."
         private const val OFFLINE_TAG = "\n\n· offline, on your phone"
@@ -77,6 +79,7 @@ class MainActivity : Activity(), Live.Listener {
         LinkService.channels(this)
         Calls.register(this)
         tab = savedInstanceState?.getString("tab") ?: "home"
+        if (intent?.getStringExtra(OPEN) == "calls") tab = "control"
         setUp()
         if (intent?.getStringExtra(OPEN) == "email_report") showEmailReport()
     }
@@ -84,6 +87,7 @@ class MainActivity : Activity(), Live.Listener {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.getStringExtra(OPEN) == "email_report") showEmailReport()
+        if (intent.getStringExtra(OPEN) == "calls") { tab = "control"; show() }
     }
 
     /** The end-of-day email report, made on the PC (only if this phone is allowed to see it). */
@@ -354,6 +358,16 @@ class MainActivity : Activity(), Live.Listener {
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        if (code == SCREENING) {
+            val allowed = Screening.permitted(this)
+            Screening.setOn(this, allowed)
+            if (!allowed) AlertDialog.Builder(this).setMessage("Call screening stays off: it needs all five " +
+                "permissions (phone state, call log for the caller's number, contacts, sending and receiving SMS). " +
+                "If Android no longer asks, allow them in Settings → Apps → AURORA → Permissions.")
+                .setPositiveButton("OK", null).show()
+            if (tab == "control") show()
+            return
+        }
         if (code != MIC_FOR_CALL) return
         if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) callAurora()
         else AlertDialog.Builder(this).setMessage("AURORA needs the microphone for calls. The microphone is on only " +
@@ -719,6 +733,12 @@ class MainActivity : Activity(), Live.Listener {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == PICK_FAMILY) {
+            val person = data?.data?.takeIf { resultCode == RESULT_OK }?.let { Screening.picked(this, it) } ?: return
+            Screening.addFamily(this, person)
+            if (tab == "control") show()
+            return
+        }
         val uri = data?.data
         if (requestCode != PICK_FILE || resultCode != RESULT_OK || uri == null || uri.scheme != "content") return
         val name = Files.describe(this, uri).first
@@ -948,9 +968,89 @@ class MainActivity : Activity(), Live.Listener {
             kit.card(kit.overline("Services"), services),
             kit.card(kit.overline("Pending"), tasks),
             kit.card(kit.overline("Notifications"), notices),
+            screeningCard(),
             kit.card(kit.overline("This phone"), phone, kit.secondary("Sign out of AURORA", p.danger) { confirmSignOut() }),
             settingsCard(),
         )
+    }
+
+    /** Call screening (Screening.kt): works on the phone alone, PC or not. */
+    private fun screeningCard(): View {
+        val on = Screening.enabled(this)
+        val switch = Switch(this).apply {
+            text = "Text callers and tell me who's calling"
+            textSize = Ui.BODY
+            setTextColor(p.text)
+            isChecked = on
+            setPadding(0, kit.px(8), 0, kit.px(8))
+            setOnCheckedChangeListener { _, value ->
+                if (!value) { Screening.setOn(this@MainActivity, false); show() }
+                else if (Screening.permitted(this@MainActivity)) { Screening.setOn(this@MainActivity, true); show() }
+                else requestPermissions(Screening.PERMISSIONS, SCREENING)
+            }
+        }
+        val card = kit.card(kit.overline("Call screening"), switch, kit.note(
+            "While your phone rings, AURORA texts the caller asking what the call is about (not your family " +
+            "contacts below) and shows their reply in a notification. If you don't take a call from one of your " +
+            "contacts, it texts that you'll talk to them when you're free. Every text says it's from AURORA, an " +
+            "automated assistant. AURORA never answers, hears or records calls.\n\nOne text of each kind per number " +
+            "a day, Indian mobile numbers only, at most ${CallRules.DAILY_LIMIT} a day. They're ordinary SMS from " +
+            "your SIM, so your plan's SMS charges apply."))
+        if (!on) return card
+
+        card.addView(kit.overline("Family: never asked why they're calling"))
+        val family = Screening.family(this)
+        if (family.isEmpty()) card.addView(kit.note("No one yet."))
+        for (person in family) card.addView(kit.row(
+            kit.weight(kit.text(person.name.ifEmpty { "A contact" }, Ui.BODY)),
+            kit.text("✕", Ui.HEADING, p.muted).apply {
+                contentDescription = "Remove ${person.name}"
+                setPadding(kit.px(12), kit.px(4), kit.px(4), kit.px(4))
+                setOnClickListener { Screening.removeFamily(this@MainActivity, person.key); show() }
+            }))
+        card.addView(kit.secondary("+  Add a family contact") {
+            startActivityForResult(Intent(Intent.ACTION_PICK, android.provider.ContactsContract.Contacts.CONTENT_URI), PICK_FAMILY)
+        })
+
+        card.addView(kit.overline("The texts"))
+        card.addView(kit.text("While it rings: " + CallRules.text(Screening.wording(this, CallRules.Kind.PURPOSE), CallRules.Kind.PURPOSE), Ui.SMALL, p.text))
+        card.addView(kit.text("Missed (contacts): " + CallRules.text(Screening.wording(this, CallRules.Kind.MISSED), CallRules.Kind.MISSED), Ui.SMALL, p.text))
+        card.addView(kit.secondary("Change the texts") { editScreeningTexts() })
+
+        card.addView(kit.overline("Recent calls"))
+        val recent = Screening.recent(this).take(8)
+        if (recent.isEmpty()) card.addView(kit.note("None yet."))
+        val time = SimpleDateFormat("d MMM HH:mm", Locale.getDefault())
+        for (entry in recent) card.addView(kit.column(
+            kit.text(time.format(Date(entry.optLong("at"))) + "   " + Screening.who(entry), Ui.SMALL, p.text, Ui.medium),
+            kit.text(Screening.describe(entry).joinToString("\n"), Ui.SMALL, p.muted).apply { setTextIsSelectable(true) },
+            gap = 2))
+        if (recent.isNotEmpty()) card.addView(kit.secondary("Clear this list") { Screening.clearLog(this); show() })
+        card.addView(kit.note("Replies are the caller's own words: shown, never acted on. Keep \"Stay connected in the " +
+            "background\" on and AURORA allowed to auto launch, so the phone wakes AURORA when a call comes."))
+        return card
+    }
+
+    private fun editScreeningTexts() {
+        val purpose = kit.input("While it rings").apply { setText(Screening.wording(this@MainActivity, CallRules.Kind.PURPOSE)) }
+        val missed = kit.input("After a missed call").apply { setText(Screening.wording(this@MainActivity, CallRules.Kind.MISSED)) }
+        AlertDialog.Builder(this)
+            .setTitle("AURORA's texts to callers")
+            .setView(kit.column(purpose, missed, kit.note("Keep them short (160 characters is one SMS). If a text " +
+                "doesn't mention AURORA, \"AURORA (automated):\" is put in front."), gap = 10).apply {
+                setPadding(kit.px(20), kit.px(8), kit.px(20), 0) })
+            .setPositiveButton("Save") { _, _ ->
+                Screening.setWording(this, CallRules.Kind.PURPOSE, purpose.text.toString())
+                Screening.setWording(this, CallRules.Kind.MISSED, missed.text.toString())
+                show()
+            }
+            .setNeutralButton("Defaults") { _, _ ->
+                Screening.setWording(this, CallRules.Kind.PURPOSE, "")
+                Screening.setWording(this, CallRules.Kind.MISSED, "")
+                show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun meter(name: String, value: Double): View {

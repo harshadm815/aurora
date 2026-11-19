@@ -1,5 +1,17 @@
 # Changelog
 
+## Phone app 0.12.0: Call screening (2026-11-19)
+
+### Added
+- **Call screening** (Control → Call screening, off until you switch it on). See `Docs/CALL_SCREENING.md`.
+  - While the phone rings, AURORA texts the caller asking what the call is about. Family contacts
+    you pick aren't texted.
+  - The caller's reply is shown in a notification, never acted on.
+  - A missed or declined call from a contact gets a text that you'll talk to them when you're free.
+  - Every text says it's from AURORA, an automated assistant.
+  - Limits: one text of each kind per number per day; Indian mobile numbers only; at most 30 a day.
+  - AURORA never answers, hears or records calls.
+
 ## 0.58.1 — Tidier reply drafts (2026-11-19)
 
 ### Changed

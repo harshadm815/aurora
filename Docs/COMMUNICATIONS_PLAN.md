@@ -129,8 +129,12 @@ about B will be claimed working until tested with a test number.
 3. ✔ (0.58.0) Replies with per-message approval and the audit log.
 4. ✔ (0.57.0, built before 3 at your request) Daily email report (PC and phone),
    tried on your real mail: notifications arrived on the PC and the phone.
-5. Call screening, Approach A: the phone's screening role, rules,
-   notifications, call log in Control, tests.
+5. Call screening, Approach A, phone app 0.12.0, see `Docs/CALL_SCREENING.md`. Built on
+   Android's phone-state and SMS broadcasts instead of the screening role, because on Android 10
+   the role never sees calls from contacts.
+   - While the phone rings: a text asks callers (not family) what the call is about.
+   - Their reply is shown in a notification.
+   - A missed call from a contact gets a "they'll talk to you when free" text.
 6. Approach B only if you choose it after the carrier/provider checks.
 
 ## 5. Decisions (2026-11-17)
@@ -140,3 +144,7 @@ about B will be claimed working until tested with a test number.
 2. **Call screening: Approach A only** (screening on the phone; no AI
    conversation with callers, no forwarding). Carrier: Airtel, noted in case
    forwarding is reconsidered later.
+3. **Call screening texts (2026-11-19):**
+   - The "what is the call about?" text goes to everyone except chosen family contacts.
+   - The "they'll talk to you when free" text after a missed call goes to contacts only.
+   - Callers' replies are shown in the notification.

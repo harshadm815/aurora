@@ -67,7 +67,7 @@ object Health {
     fun on(context: Context) = prefs(context).getBoolean("health_on", false)
     fun setOn(context: Context, value: Boolean) {
         prefs(context).edit().putBoolean("health_on", value).apply()
-        if (value) { schedule(context); sample(context) } else cancel(context)
+        if (value) { schedule(context); thread(name = "health-first") { sample(context) } } else cancel(context)
     }
     fun option(context: Context, name: String, default: Boolean) = prefs(context).getBoolean("health_$name", default)
     fun setOption(context: Context, name: String, value: Boolean) = prefs(context).edit().putBoolean("health_$name", value).apply()
@@ -108,9 +108,13 @@ object Health {
             override fun onSensorChanged(event: SensorEvent) { value = event.values[0].toLong(); got.countDown() }
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
         }
-        manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
-        got.await(5, TimeUnit.SECONDS)
-        manager.unregisterListener(listener)
+        // Its own thread for the answer: waiting on the thread the answer would arrive on never ends.
+        val looper = android.os.HandlerThread("step-counter").apply { start() }
+        try {
+            manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL, android.os.Handler(looper.looper))
+            got.await(5, TimeUnit.SECONDS)
+            manager.unregisterListener(listener)
+        } finally { looper.quitSafely() }
         return value
     }
 

@@ -129,7 +129,7 @@ about B will be claimed working until tested with a test number.
 3. ✔ (0.58.0) Replies with per-message approval and the audit log.
 4. ✔ (0.57.0, built before 3 at your request) Daily email report (PC and phone),
    tried on your real mail: notifications arrived on the PC and the phone.
-5. Call screening, Approach A, phone app 0.12.0, see `Docs/CALL_SCREENING.md`. Built on
+5. ✔ Call screening, Approach A, phone app 0.12.0 (tried with real calls on 2026-11-20, as you reported), see `Docs/CALL_SCREENING.md`. Built on
    Android's phone-state and SMS broadcasts instead of the screening role, because on Android 10
    the role never sees calls from contacts.
    - While the phone rings: a text asks callers (not family) what the call is about.

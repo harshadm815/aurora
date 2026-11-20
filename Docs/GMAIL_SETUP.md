@@ -67,10 +67,20 @@ asleep, the report is made when it's back that day. Ask "email report" in Chat t
 
 ## Good to know
 
-- **Every 7 days** Google ends the sign-in while the project is in Testing. AURORA then says so, and
-  you press **Connect Gmail…** again. To stop that: Google Auth Platform → **Audience → Publish app**
-  ("In production"). For your own personal use Google doesn't require its verification or security
-  assessment, but sign-in keeps showing the "unverified app" warning.
+- **The 7-day sign-in limit**: while the Google project is in Testing, Google ends the sign-in every
+  7 days. To stop that, publish the project ("In production"):
+  - Google first wants a public home page and privacy policy on a domain listed under **Branding →
+    Authorized domains**. AURORA's are two small pages on GitHub Pages
+    (`harshadm815.github.io/aurora-assistant`, public repository `aurora-assistant`; the AURORA code
+    stays private).
+  - Don't upload a logo: that makes Google require verification.
+  - Then press **Audience → Publish app → Confirm**.
+  - Then sign in again once in AURORA (Settings → Gmail → **Allow replies…**, or **Connect** for
+    read-only). The sign-in made while in Testing keeps its 7-day end.
+  - For your own personal use, Google doesn't require verification or a security assessment.
+    Sign-in keeps showing the "unverified app" warning, and at most 100 Google accounts could ever
+    use it.
+  - Done on 2026-11-20.
 - **Disconnect**: Settings → Gmail → Disconnect (asks Google to revoke access and deletes the sign-in
   from this PC), or at myaccount.google.com → Security → Third-party access.
 - **Internet setting**: AURORA's internet access applies (Settings → Internet and network). In "ask"

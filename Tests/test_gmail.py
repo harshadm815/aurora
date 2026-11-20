@@ -116,6 +116,23 @@ def test_connecting_asks_only_for_read_only_gmail_and_stores_the_sign_in():
     assert challenge_for(seen[0]["code_verifier"]) == query["code_challenge"]      # PKCE ties it to this sign-in
     assert granted == ["https://www.googleapis.com/auth/gmail.readonly"]
     assert store.value["refresh_token"] == "1//r" and auth.connected
+    assert "signin_ends_at" not in store.value                  # Google gave no end date
+
+
+def test_a_sign_in_with_an_end_date_is_remembered():
+    store = MemoryStore()
+
+    def browser(url):
+        query = {k: v[0] for k, v in parse_qs(urlsplit(url).query).items()}
+        threading.Thread(target=_visit, args=(f"{query['redirect_uri']}?code=4/abc&state={query['state']}",)).start()
+        return True
+
+    auth = GoogleAuth(CLIENT, store, _google({"access_token": "ya29.a", "refresh_token": "1//r", "expires_in": 3599,
+                                              "refresh_token_expires_in": 604799,
+                                              "scope": "https://www.googleapis.com/auth/gmail.readonly"}, []),
+                      clock=lambda: 1000.0, open_browser=browser)
+    auth.connect(timeout=10)
+    assert store.value["signin_ends_at"] == 1000.0 + 604799
 
 
 def test_a_sign_in_answer_for_another_request_is_ignored():

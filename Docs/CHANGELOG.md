@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.58.2: Gmail sign-in that lasts (2026-11-20)
+
+### Changed
+- The Google project is published ("In production"), so a new Gmail sign-in no longer ends after
+  7 days. Steps are in `Docs/GMAIL_SETUP.md`.
+- AURORA records the end date when Google gives a sign-in one, to check this.
+
 ## Phone app 0.12.0: Call screening (2026-11-19)
 
 ### Added

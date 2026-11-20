@@ -159,9 +159,12 @@ class GoogleAuth:
         if not tokens.get("refresh_token"):
             raise AuthError("Google didn't give AURORA lasting access. Try connecting again.")
         granted = tokens.get("scope", "").split()
-        self.store.save({"refresh_token": tokens["refresh_token"], "access_token": tokens.get("access_token", ""),
-                         "expires_at": self.clock() + float(tokens.get("expires_in", 0)), "scopes": granted,
-                         "connected_at": self.clock()})
+        kept = {"refresh_token": tokens["refresh_token"], "access_token": tokens.get("access_token", ""),
+                "expires_at": self.clock() + float(tokens.get("expires_in", 0)), "scopes": granted,
+                "connected_at": self.clock()}
+        if tokens.get("refresh_token_expires_in"):          # a sign-in with an end date (e.g. a project in Testing)
+            kept["signin_ends_at"] = self.clock() + float(tokens["refresh_token_expires_in"])
+        self.store.save(kept)
         logger.info("Gmail: connected (%d permission(s))", len(granted))
         return granted
 

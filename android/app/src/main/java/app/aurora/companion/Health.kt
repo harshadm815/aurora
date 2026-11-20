@@ -162,7 +162,8 @@ object Health {
             events.getNextEvent(event)
             when (event.eventType) {      // only these three: never which app was used
                 UsageEvents.Event.SCREEN_INTERACTIVE -> list += event.timeStamp to Screen.ON
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> list += event.timeStamp to Screen.OFF
+                UsageEvents.Event.SCREEN_NON_INTERACTIVE,
+                UsageEvents.Event.KEYGUARD_SHOWN -> list += event.timeStamp to Screen.OFF      // locked = off
                 UsageEvents.Event.KEYGUARD_HIDDEN -> list += event.timeStamp to Screen.UNLOCK
             }
         }

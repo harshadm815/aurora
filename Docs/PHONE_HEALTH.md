@@ -26,6 +26,17 @@ The longest stretch without any of those counts as sleep if:
 
 It's worked out once the night is over (at 12:00), and shows as "not worked out yet" until then.
 
+**When the phone forgets to record "screen off":** your OPPO sometimes doesn't record the screen
+turning off. On 19–20 Nov Android logged it as "on" from 19:50 to 04:59. So AURORA treats things
+like this:
+- a new "on" ends the stretch before it;
+- the lock screen appearing counts as off;
+- a screen-on stretch is capped at 10 minutes without an unlock and 2 hours with one.
+
+The cost: an unbroken session of more than 2 hours, like a film, counts as 2 hours of screen time.
+And when "off" goes missing, the evening end of a night's sleep can be early, at the 2-hour cap
+after your last unlock.
+
 **What it can't measure:**
 - **Lying awake** without touching the phone counts as sleep.
 - **Using another device** in bed, such as a TV or laptop, also counts as sleep.

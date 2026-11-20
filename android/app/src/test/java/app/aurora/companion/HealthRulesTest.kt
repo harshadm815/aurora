@@ -38,8 +38,8 @@ class HealthRulesTest {
 
     @Test
     fun screen_time_counts_screen_on_minutes() {
-        val events = listOf(at(20, 8, 0) to Screen.ON, at(20, 8, 20) to Screen.OFF,
-            at(20, 23, 50) to Screen.ON, at(21, 0, 10) to Screen.OFF)
+        val events = listOf(at(20, 8, 0) to Screen.ON, at(20, 8, 0) to Screen.UNLOCK, at(20, 8, 20) to Screen.OFF,
+            at(20, 23, 50) to Screen.ON, at(20, 23, 50) to Screen.UNLOCK, at(21, 0, 10) to Screen.OFF)
         val spans = HealthRules.screenSpans(events, at(21, 9))
         assertEquals(20 + 10, HealthRules.screenMinutes(spans, at(20, 0), at(21, 0)))   // only that day's part
         val stillOn = HealthRules.screenSpans(listOf(at(20, 9) to Screen.ON), at(20, 9, 5))
@@ -49,7 +49,7 @@ class HealthRulesTest {
     @Test
     fun sleep_is_the_long_quiet_stretch_of_the_night() {
         val events = listOf(
-            at(19, 22, 30) to Screen.ON, at(19, 23, 15) to Screen.OFF,   // reading in bed until 23:15
+            at(19, 22, 30) to Screen.ON, at(19, 22, 30) to Screen.UNLOCK, at(19, 23, 15) to Screen.OFF,  // reading in bed
             at(20, 3, 0) to Screen.ON, at(20, 3, 0, ) to Screen.OFF,     // a notification lit the screen: still asleep
             at(20, 6, 45) to Screen.UNLOCK, at(20, 6, 46) to Screen.OFF, // awake
         )
@@ -71,12 +71,31 @@ class HealthRulesTest {
 
     @Test
     fun a_phone_left_on_the_desk_in_the_morning_is_not_sleep() {
-        val events = listOf(at(19, 23, 0) to Screen.UNLOCK, at(20, 1, 0) to Screen.UNLOCK,
-            at(20, 1, 30) to Screen.OFF, at(20, 5, 30) to Screen.UNLOCK,
+        val events = listOf(at(19, 23, 0) to Screen.UNLOCK, at(19, 23, 30) to Screen.OFF,
+            at(20, 1, 0) to Screen.UNLOCK, at(20, 1, 30) to Screen.OFF, at(20, 5, 30) to Screen.UNLOCK,
             at(20, 7, 0) to Screen.UNLOCK, at(20, 7, 10) to Screen.OFF)        // then untouched until noon
         val sleep = HealthRules.sleep(at(19, 20), at(20, 12), events, emptyMap(), now = at(20, 13), zone = utc)!!
         assertEquals(at(20, 1, 30), sleep.start)                      // 4 h at night, not the 4 h 50 min at work
         assertEquals(at(20, 5, 30), sleep.end)
+    }
+
+    @Test
+    fun a_screen_off_the_phone_forgot_to_record_does_not_hide_the_night() {
+        // Seen on an OPPO: "on" at 19:50, the next "off" only at 04:59, though the screen went off.
+        val events = listOf(at(19, 19, 50) to Screen.ON, at(19, 22, 40) to Screen.ON, at(19, 22, 40) to Screen.UNLOCK,
+            at(20, 4, 59) to Screen.OFF, at(20, 6, 50) to Screen.ON, at(20, 6, 50) to Screen.UNLOCK,
+            at(20, 6, 58) to Screen.OFF)
+        val spans = HealthRules.screenSpans(events, at(20, 13))
+        assertEquals(listOf(10L, 120L, 8L), spans.map { it.length / MINUTE_MS })    // capped, not 9 hours
+        val sleep = HealthRules.sleep(at(19, 20), at(20, 12), events, emptyMap(), now = at(20, 13), zone = utc)!!
+        assertEquals(at(20, 0, 40), sleep.start)                       // the 2-hour cap after the last unlock
+        assertEquals(at(20, 6, 50), sleep.end)
+    }
+
+    @Test
+    fun an_unlock_just_before_the_screen_on_is_one_stretch() {
+        val events = listOf(at(20, 9, 0) to Screen.UNLOCK, at(20, 9, 0) + 2_000 to Screen.ON, at(20, 9, 40) to Screen.OFF)
+        assertEquals(40, HealthRules.screenMinutes(HealthRules.screenSpans(events, at(20, 12)), at(20, 0), at(21, 0)))
     }
 
     @Test

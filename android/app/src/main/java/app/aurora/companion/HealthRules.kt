@@ -91,16 +91,36 @@ object HealthRules {
         val length get() = end - start
     }
 
-    /** Screen-on stretches from the events (time-ordered); one still on at [now] ends at [now]. */
+    /** Longest believable screen-on stretch without an unlock (the lock screen, a notification). */
+    const val GLANCE_MAX_MS = 10 * MINUTE_MS
+    /** Longest believable stretch after an unlock, when Android recorded no "off" (some phones miss it). */
+    const val USE_MAX_MS = 2 * HOUR_MS
+
+    /**
+     * Screen-on stretches from the events (time-ordered); one still on at [now] ends at [now].
+     * Some phones (ColorOS seen doing it) don't always record the screen going off, so: a new "on" ends
+     * the stretch before it, and a stretch is capped at [GLANCE_MAX_MS] without an unlock or
+     * [USE_MAX_MS] with one.
+     */
     fun screenSpans(events: List<Pair<Long, Screen>>, now: Long): List<Span> {
         val spans = mutableListOf<Span>()
         var on: Long? = null
-        for ((time, kind) in events.sortedBy { it.first }) when (kind) {
-            Screen.ON -> if (on == null) on = time
-            Screen.OFF -> { on?.let { spans += Span(it, time) }; on = null }
-            Screen.UNLOCK -> if (on == null) on = time
+        var unlocked = false
+        fun close(at: Long) {
+            on?.let { start ->
+                val end = minOf(at, start + if (unlocked) USE_MAX_MS else GLANCE_MAX_MS)
+                if (end > start) spans += Span(start, end)
+            }
+            on = null
+            unlocked = false
         }
-        on?.let { if (now > it) spans += Span(it, now) }
+        for ((time, kind) in events.sortedBy { it.first }) when (kind) {
+            // On again: it went off unrecorded (an "on" a moment after the unlock is the same stretch).
+            Screen.ON -> if (on == null || time - on!! > 10_000) { close(time); on = time }
+            Screen.OFF -> close(time)
+            Screen.UNLOCK -> { if (on == null) on = time; unlocked = true }
+        }
+        close(now)
         return spans
     }
 

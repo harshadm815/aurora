@@ -511,6 +511,69 @@ def test_the_report_is_announced_where_you_chose():
             assert "slides" not in str(data)                                   # only the headline travels in the event
 
 
+def test_the_sign_in_end_is_known():
+    week = 7 * 86400
+    auth = GoogleAuth(CLIENT, MemoryStore({"refresh_token": "1//r", "connected_at": 1000.0}), None)
+    assert auth.signin_ends_at() == 1000.0 + week                  # a project in Testing: 7 days
+    assert auth.signin_ends_at(testing_days=0) is None             # a published project: no end
+    told = GoogleAuth(CLIENT, MemoryStore({"refresh_token": "1//r", "connected_at": 1000.0,
+                                           "signin_ends_at": 5000.0}), None)
+    assert told.signin_ends_at() == 5000.0                         # Google's own date wins
+    assert GoogleAuth(CLIENT, MemoryStore(), None).signin_ends_at() is None
+
+
+def test_you_are_warned_once_the_day_before_and_once_when_it_ended(monkeypatch):
+    from aurora.config import preferences
+    from aurora.interface.backend import Backend
+    monkeypatch.setattr(preferences, "save", lambda values: None)
+
+    class Fake:
+        def __init__(self):
+            self.preferences = {"gmail_signin_warned": ""}
+            self.told = []
+            self.gmail_signin_ending = type("S", (), {"emit": lambda _, ends, ended: self.told.append((ends, ended))})()
+
+    auth = GoogleAuth(CLIENT, MemoryStore({"refresh_token": "1//r", "connected_at": 0.0}), None)
+    ends = 7 * 86400.0
+    fake = Fake()
+    check = lambda now: Backend.check_gmail_signin(fake, now=now, auth=auth)    # noqa: E731
+    assert check(ends - 2 * 86400) is None                         # nothing to say yet
+    assert check(ends - 3600) == "soon"
+    assert check(ends - 1800) is None                              # once
+    assert check(ends + 60) == "ended"
+    assert check(ends + 120) is None
+    assert fake.told == [(ends, False), (ends, True)]
+    reconnected = GoogleAuth(CLIENT, MemoryStore({"refresh_token": "1//r", "connected_at": ends}), None)
+    assert Backend.check_gmail_signin(fake, now=ends + 120, auth=reconnected) is None     # a fresh week
+
+
+def test_reconnecting_keeps_the_permissions_you_gave(monkeypatch):
+    from aurora.email.oauth import READ_ONLY, SEND
+    from aurora.interface.backend import Backend
+    from aurora.network import gate
+    approved = []
+    monkeypatch.setattr(gate, "approve", lambda component: approved.append(component))
+
+    class FakeAuth:
+        scopes = [READ_ONLY, SEND]
+
+        def connect(self, scopes):
+            self.asked = scopes
+            return list(scopes)
+
+    class Fake:
+        def __init__(self):
+            self.results = []
+            self.gmail_reconnected = type("S", (), {"emit": lambda _, ok, msg: self.results.append(ok)})()
+
+        def run_io(self, work, done, failed):
+            done(work())
+
+    auth, fake = FakeAuth(), Fake()
+    Backend.reconnect_gmail(fake, auth=auth)
+    assert auth.asked == (READ_ONLY, SEND) and fake.results == [True] and approved == ["Gmail"]
+
+
 def test_email_report_in_chat(tmp_path):
     from aurora.tool_plugins.gmail import GmailTool
     tool = GmailTool(inbox_factory=_inbox)

@@ -67,20 +67,15 @@ asleep, the report is made when it's back that day. Ask "email report" in Chat t
 
 ## Good to know
 
-- **The 7-day sign-in limit**: while the Google project is in Testing, Google ends the sign-in every
-  7 days. To stop that, publish the project ("In production"):
-  - Google first wants a public home page and privacy policy on a domain listed under **Branding →
-    Authorized domains**. AURORA's are two small pages on GitHub Pages
-    (`harshadm815.github.io/aurora-assistant`, public repository `aurora-assistant`; the AURORA code
-    stays private).
-  - Don't upload a logo: that makes Google require verification.
-  - Then press **Audience → Publish app → Confirm**.
-  - Then sign in again once in AURORA (Settings → Gmail → **Allow replies…**, or **Connect** for
-    read-only). The sign-in made while in Testing keeps its 7-day end.
-  - For your own personal use, Google doesn't require verification or a security assessment.
-    Sign-in keeps showing the "unverified app" warning, and at most 100 Google accounts could ever
-    use it.
-  - Done on 2026-11-20.
+- **The 7-day sign-in limit**: while the Google project is in Testing, Google ends the sign-in 7 days
+  after you connect. AURORA shows the date in Settings → Gmail, warns you with a Windows notification
+  the day before (and once more if it has ended), and clicking that notification, or **Reconnect…**,
+  signs you in again with the same permissions.
+  - **Why not publish the project?** Tried on 2026-11-20. Publishing first needs a public home page
+    and privacy policy: they're on GitHub Pages (`harshadm815.github.io/aurora-assistant`, public
+    repository `aurora-assistant`). But once published, Google blocked the Gmail sign-in, because
+    an unverified app may not use Gmail access. Verification for Gmail requires a paid yearly
+    security assessment. So the project went back to Testing.
 - **Disconnect**: Settings → Gmail → Disconnect (asks Google to revoke access and deletes the sign-in
   from this PC), or at myaccount.google.com → Security → Third-party access.
 - **Internet setting**: AURORA's internet access applies (Settings → Internet and network). In "ask"

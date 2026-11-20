@@ -177,6 +177,8 @@ class Backend(QObject):
     mobile_changed = Signal(bool)             # the phone server started / stopped
     phone_file = Signal(str, str)             # a file shared from the phone was saved: path, device
     email_report_ready = Signal(object)       # the end-of-day email report was made (aurora.email.report.Report)
+    gmail_signin_ending = Signal(float, bool) # Google ends the Gmail sign-in at (epoch seconds), already ended?
+    gmail_reconnected = Signal(bool, str)     # a Reconnect finished: worked?, message
 
     def __init__(self, engine_factory: Callable | None = None, parent=None):
         super().__init__(parent)
@@ -230,6 +232,7 @@ class Backend(QObject):
         self.email_reporter = EmailReporter(approve=lambda: network_gate.approve("Gmail"))
         self._report_timer = QTimer(self)
         self._report_timer.timeout.connect(self.check_email_report)
+        self._report_timer.timeout.connect(self.check_gmail_signin)
         self._report_timer.start(60_000)
         self.mobile = None                      # the Mobile Companion's server, while switched on
         self.pressure = performance.Pressure()
@@ -666,6 +669,47 @@ class Backend(QObject):
         self.run_io(lambda: self.email_reporter.make(now), self._email_report_made,
                     lambda error: logger.warning("Email report couldn't be made: %s", type(error).__name__))
         return True
+
+    @staticmethod
+    def _gmail_auth():
+        from aurora.tool_plugins.gmail import service
+        return service()[0]
+
+    def check_gmail_signin(self, now: float | None = None, auth=None) -> str | None:
+        """Warns once a day before Google ends the Gmail sign-in, and once when it has ended.
+        Returns "soon", "ended" or None (nothing to say). Reads only the local sign-in file."""
+        import time
+        try:
+            auth = auth or self._gmail_auth()
+            ends = auth.signin_ends_at(settings.GMAIL_SIGNIN_DAYS)
+        except Exception:                                # not set up, or the file can't be read
+            return None
+        if ends is None:
+            return None
+        now = time.time() if now is None else now
+        if now < ends - 86400:
+            return None
+        kind = "ended" if now >= ends else "soon"
+        mark = f"{int(ends)}:{kind}"
+        if self.preferences.get("gmail_signin_warned") == mark:
+            return None
+        self.preferences["gmail_signin_warned"] = mark
+        preferences.save(self.preferences)
+        logger.info("Gmail: sign-in %s", "ended" if kind == "ended" else "ends within a day")
+        self.gmail_signin_ending.emit(float(ends), kind == "ended")
+        return kind
+
+    def reconnect_gmail(self, auth=None) -> None:
+        """Signs in to Gmail again in the browser, asking for the same permissions as now (so replies stay
+        allowed if they were). Pressing Reconnect is the yes to contacting Google."""
+        from aurora.email.oauth import READ_ONLY
+        from aurora.network import gate as network_gate
+        network_gate.approve("Gmail")
+        auth = auth or self._gmail_auth()
+        scopes = tuple(auth.scopes) or (READ_ONLY,)
+        self.run_io(lambda: auth.connect(scopes),
+                    lambda granted: self.gmail_reconnected.emit(True, "Gmail is connected again for another 7 days."),
+                    lambda error: self.gmail_reconnected.emit(False, f"Gmail wasn't reconnected: {error}"))
 
     def _email_report_made(self, report) -> None:
         where = self.preferences.get("email_report_where", "both")

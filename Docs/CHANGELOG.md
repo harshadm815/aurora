@@ -1,11 +1,17 @@
 # Changelog
 
-## 0.58.2: Gmail sign-in that lasts (2026-11-20)
+## 0.58.2: Reconnect reminder for Gmail's 7-day sign-in (2026-11-20)
+
+### Added
+- AURORA knows when Google will end the Gmail sign-in: 7 days after connecting while the project is
+  in Testing, or Google's own date when it gives one. Settings → Gmail shows the date.
+- A Windows notification the day before, and once more if it has ended. Clicking it signs in again
+  in the browser with the same permissions. Settings → Gmail → **Reconnect…** does the same.
 
 ### Changed
-- The Google project is published ("In production"), so a new Gmail sign-in no longer ends after
-  7 days. Steps are in `Docs/GMAIL_SETUP.md`.
-- AURORA records the end date when Google gives a sign-in one, to check this.
+- The Google project stays in Testing. Publishing it was tried: Google requires a public home page
+  and privacy policy (now on GitHub Pages), and then blocked the Gmail sign-in, because an
+  unverified app may not use Gmail access. See `Docs/GMAIL_SETUP.md`.
 
 ## Phone app 0.12.0: Call screening (2026-11-19)
 

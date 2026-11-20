@@ -314,6 +314,9 @@ GMAIL_TOKEN_FILE = DATA_DIR / "gmail_signin.bin"
 GMAIL_WORK_DOMAINS: tuple[str, ...] = ()
 # Your name or sign-off under replies AURORA drafts ("" = none), e.g. "Best regards,\nMeena".
 GMAIL_SIGNATURE = ""
+# Google ends the Gmail sign-in this many days after connecting while the Google project is in Testing
+# (unverified published projects can't use Gmail access). AURORA warns a day before. 0 = it doesn't end.
+GMAIL_SIGNIN_DAYS = 7
 # Every draft, approval and send (who, when, Gmail's id, a fingerprint of the text; never the text).
 EMAIL_AUDIT_FILE = DATA_DIR / "email_audit.jsonl"
 # The latest end-of-day email report (encrypted like the sign-in: it lists senders and subjects).

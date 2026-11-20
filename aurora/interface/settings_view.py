@@ -210,8 +210,14 @@ class SettingsView(BaseView):
         self.gmail_replies.setToolTip("Asks Google (in your browser) to let AURORA send replies. Even then, AURORA "
                                       "sends nothing unless you say yes to each exact email it shows you.")
         self.gmail_replies.clicked.connect(lambda: self._connect_gmail(replies=True))
+        self.gmail_reconnect = QPushButton("Reconnect…")
+        self.gmail_reconnect.setToolTip("Signs in again in your browser with the same permissions, so Google's "
+                                        "7-day limit starts over.")
+        self.gmail_reconnect.clicked.connect(self._reconnect_gmail)
+        backend.gmail_reconnected.connect(lambda ok, message: self._refresh_gmail(message))
         gmail_row.addWidget(self.gmail_connect)
         gmail_row.addWidget(self.gmail_replies)
+        gmail_row.addWidget(self.gmail_reconnect)
         gmail_row.addWidget(self.gmail_disconnect)
         gmail_row.addStretch(1)
         gmail.add_layout(gmail_row)
@@ -504,11 +510,20 @@ class SettingsView(BaseView):
             replies = connected and SEND in auth.scopes
             text = ("Connected (read and reply: every email needs your yes)." if replies else
                     "Connected (read-only)." if connected else "Not connected.")
+            ends = auth.signin_ends_at(settings.GMAIL_SIGNIN_DAYS) if connected else None
+            if ends is not None:
+                import time
+                from datetime import datetime
+                when = datetime.fromtimestamp(ends).strftime("%a %d %b, %H:%M")
+                text += (f" Google ended the sign-in on {when}: press Reconnect." if ends <= time.time() else
+                         f" Google ends the sign-in on {when} (every 7 days while the project is in Testing); "
+                         "AURORA reminds you the day before.")
         except AuthError as error:
             connected, text = False, str(error)
         self.gmail_status.setText(text + (f"  {note}" if note else ""))
         self.gmail_connect.setEnabled(not connected and "missing" not in text and "isn't a" not in text)
         self.gmail_replies.setEnabled(connected and not replies)
+        self.gmail_reconnect.setEnabled(connected)
         self.gmail_disconnect.setEnabled(connected)
 
     def _save_report(self):
@@ -548,6 +563,11 @@ class SettingsView(BaseView):
         self.backend.run_io(lambda: self._gmail_auth().connect(scopes),
                             lambda granted: self._refresh_gmail("Gmail is ready: ask \"check my Gmail\" in Chat."),
                             lambda error: self._refresh_gmail(f"Not connected: {error}"))
+
+    def _reconnect_gmail(self):
+        self.gmail_reconnect.setEnabled(False)
+        self.gmail_status.setText("Waiting for you to sign in in the browser (up to 5 minutes)…")
+        self.backend.reconnect_gmail()
 
     def _disconnect_gmail(self):
         if QMessageBox.question(self, "Disconnect Gmail", "Disconnect AURORA from Gmail? Google will revoke its "

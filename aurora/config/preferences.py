@@ -68,6 +68,8 @@ INTERFACE = {
     "email_report_time": (str, "21:00", lambda v: __import__("aurora.email.daily", fromlist=["x"]).parse_time(v)
                           is not None),
     "email_report_where": (str, "both", lambda v: v in ("pc", "phone", "both")),
+    # Which Gmail sign-in end AURORA last warned about ("<end>:soon" / "<end>:ended"), so it warns once.
+    "gmail_signin_warned": (str, "", lambda v: len(v) <= 40),
     "mobile_home_networks": (list, [], lambda v: len(v) <= 5 and all(isinstance(n, str) and 0 < len(n) <= 64
                                                                     for n in v)),
 }

@@ -74,8 +74,26 @@ class Tray(QObject):
         backend.phone_file.connect(lambda path, device: self.notify(
             "AURORA: from your phone", f"📎 {Path(path).name} is in Documents › {Path(path).parent.name}"))
         backend.task_ran.connect(self.task_ran)
+        # Gmail's weekly sign-in end: clicking the notification starts the reconnect in the browser.
+        self._on_click = None
+        self.icon.messageClicked.connect(self._message_clicked)
+        backend.gmail_signin_ending.connect(self.gmail_signin_ending)
+        backend.gmail_reconnected.connect(lambda ok, message: self.notify("AURORA: Gmail", message, warning=not ok))
 
-    def notify(self, title: str, message: str, warning: bool = False) -> None:
+    def gmail_signin_ending(self, ends_at: float, ended: bool) -> None:
+        from datetime import datetime
+        when = datetime.fromtimestamp(ends_at).strftime("%a %d %b, %H:%M")
+        text = ("Google ended AURORA's Gmail sign-in." if ended else f"AURORA's Gmail sign-in ends {when}.")
+        self.notify("AURORA: reconnect Gmail", text + " Click here to reconnect (one sign-in in your browser), "
+                    "or use Settings → Gmail → Reconnect.", warning=True, on_click=self.backend.reconnect_gmail)
+
+    def _message_clicked(self) -> None:
+        action, self._on_click = self._on_click, None
+        if action is not None:
+            action()
+
+    def notify(self, title: str, message: str, warning: bool = False, on_click=None) -> None:
+        self._on_click = on_click                 # a click acts on the latest notification only
         message = message[:250]
         self.notified.append(message)
         self.icon.showMessage(title, message, QSystemTrayIcon.Warning if warning else QSystemTrayIcon.Information,

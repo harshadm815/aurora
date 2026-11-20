@@ -120,6 +120,19 @@ class GoogleAuth:
     def scopes(self) -> list[str]:
         return (self.store.load() or {}).get("scopes", [])
 
+    def signin_ends_at(self, testing_days: float = 7) -> float | None:
+        """When Google will end this sign-in (seconds since the epoch), or None if it doesn't. Google's own
+        end date when it gave one; otherwise [testing_days] after connecting (a project in Testing), unless
+        that's 0 (a published project)."""
+        tokens = self.store.load() or {}
+        if not tokens.get("refresh_token"):
+            return None
+        if tokens.get("signin_ends_at") is not None:
+            return float(tokens["signin_ends_at"])
+        if testing_days and tokens.get("connected_at") is not None:
+            return float(tokens["connected_at"]) + testing_days * 86400
+        return None
+
     # ------------------------------------------------------------------ signing in
 
     def authorization_url(self, redirect: str, state: str, challenge: str, scopes: list[str], hint: str = "") -> str:

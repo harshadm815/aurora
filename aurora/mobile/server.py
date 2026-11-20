@@ -335,6 +335,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(error))
                 self._mark_applied(raw)
                 result = {"ok": True}
+            elif (method, path) == ("POST", "/api/health/days"):
+                days = self._parse(raw).get("days")
+                if not isinstance(days, list):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Bad request.")
+                result = {"ok": True, "kept": bridge.health_days(days, device.name)}
             elif (method, path) == ("POST", "/api/clear"):
                 bridge.clear_conversation()
                 result = {"ok": True}

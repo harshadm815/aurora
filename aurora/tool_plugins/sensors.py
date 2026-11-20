@@ -239,17 +239,32 @@ class HealthTool(BaseTool):
 
     required_permissions = (Permission.SENSORS, Permission.HEALTH_DATA)
 
-    def __init__(self, hub: SensorHub):
+    def __init__(self, hub: SensorHub, activity=None):
         super().__init__("Health")
         self.hub = hub
+        self._activity = activity
+
+    @property
+    def activity(self):
+        """Steps, sleep and screen time from the phone (aurora/sensors/phone_activity.py)."""
+        if self._activity is None:
+            from aurora.sensors.phone_activity import PhoneActivity
+            self._activity = PhoneActivity()
+        return self._activity
 
     def execute(self, quantity: str = "all", **_) -> ToolResult:
-        if quantity == "sleep":
-            return ToolResult(
-                False,
-                "I can't tell how you slept: no sleep tracker is connected. "
-                "Wearable support is planned for a later milestone.",
-            )
+        if quantity in ("sleep", "steps", "screen_time", "activity"):
+            from aurora.sensors.phone_activity import answer
+            found, text = answer(self.activity, quantity)
+            return ToolResult(found, text)
+        if quantity == "forget_activity":
+            def forget():
+                self.activity.forget()
+                return ToolResult(True, "Deleted the steps, sleep and screen time from your phone on this PC. The "
+                                        "phone keeps its own copy (Control → Health → Delete) and sends new days "
+                                        "unless you switch off sharing there.")
+            return ToolResult(True, "Delete the steps, sleep and screen time your phone shared with this PC? "
+                                    "(yes / no)", confirm=forget)
 
         order = HEALTH_ORDER if quantity == "all" else [quantity]
         order = [q for q in order if q in HEALTH_QUANTITIES]

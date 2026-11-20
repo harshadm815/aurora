@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.59.0 and phone app 0.13.0: Health tracking on the phone (2026-11-20)
+
+### Added
+- **Phone: steps, screen time and a sleep estimate** (Control → Health, off until you switch it on).
+  See `Docs/PHONE_HEALTH.md`.
+  - Steps come from the step-counter chip, read every 15 minutes.
+  - Screen time and sleep come from screen on/off and unlock events only, never which apps you use.
+  - Sleep is the longest quiet stretch of the night that covers part of 02:00–05:00.
+  - A **Health today** card on Home, with 7 days on tap.
+  - An optional walk suggestion after two still hours in the day.
+- **PC: Chat answers from the phone's numbers.** For example, "how many steps today?", "how did I
+  sleep?", "what's my screen time?", "how active was I this week?".
+  - The phone sends its days through the new `POST /api/health/days`. They're checked and kept
+    encrypted for 60 days.
+  - "Forget my health data" deletes them, after asking.
+
 ## 0.58.2: Reconnect reminder for Gmail's 7-day sign-in (2026-11-20)
 
 ### Added

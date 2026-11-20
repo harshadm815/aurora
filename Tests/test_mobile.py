@@ -1579,6 +1579,20 @@ def test_imported_exchanges_reach_aurora_and_chat(backend, qapp):
     assert "hi from the train" in contents and "Hello! I'm offline on your phone." in contents
 
 
+def test_the_phone_shares_its_health_days(editing, phone):
+    received = []
+    editing.fake.health_days = lambda days, device: received.append((days, device)) or len(days)
+    token = _paired(editing, phone)
+    days = [{"date": "2026-11-20", "steps": 6400}]
+    status, data, _ = call(editing, "POST", "/api/health/days", {"days": days}, token=token, phone=phone)
+    assert status == 200 and data == {"ok": True, "kept": 1}
+    assert received == [(days, editing.store.devices()[0].name)]
+    status, _, _ = call(editing, "POST", "/api/health/days", {"days": "lots"}, token=token, phone=phone)
+    assert status == 400
+    status, _, _ = call(editing, "POST", "/api/health/days", {"days": days}, phone=phone)   # not paired
+    assert status in (401, 403)
+
+
 def test_the_email_report_reaches_only_a_phone_allowed_to_see_it(editing, phone):
     editing.fake.email_report = lambda: {"day": "2026-11-17", "headline": "3 new, 1 important.", "text": "Email report"}
     token = _paired(editing, phone)

@@ -269,10 +269,10 @@ def test_no_finger_on_the_sensor():
     assert "Place your fingertip" in result.message
 
 
-def test_sleep_is_not_supported_yet():
+def test_sleep_comes_from_the_phone_once_it_shares_it():
     result = HealthTool(SensorHub([esp32()], SensorStore())).execute(quantity="sleep")
 
-    assert "no sleep tracker is connected" in result.message
+    assert not result.success and "Control → Health" in result.message     # nothing from the phone yet
 
 
 # --- Engine ---------------------------------------------------------------------

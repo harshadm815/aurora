@@ -20,8 +20,8 @@ android {
         // 26: Android 8, the first with self-managed calls (ConnectionService) for the Calling Agent.
         minSdk = 26
         targetSdk = 34
-        versionCode = 13
-        versionName = "0.12.0"
+        versionCode = 14
+        versionName = "0.13.0"
         ndk { abiFilters += "arm64-v8a" }                  // the phone's processor; keeps the app small
         if (llamaDir != null) {
             externalNativeBuild {

@@ -270,6 +270,8 @@ def forget_rule(original: str, body: str) -> RouteDecision | None:
     query = _clean(match.group("query"))
     if not query or _NEVER_MIND.match(query) or memory_rules.NOT_A_MEMORY_QUERY.match(query):
         return None
+    if _FORGET_ACTIVITY.search(body):
+        return None                       # the phone's health data, not a memory: health_rule asks first
 
     return RouteDecision(
         Intent.FORGET, 0.95, targets.MEMORY, {"query": query},
@@ -561,9 +563,30 @@ def sensors_rule(original: str, body: str) -> RouteDecision | None:
     return None
 
 
+_STEPS = re.compile(r"\bhow many steps\b|\bmy (?:step count|steps)\b|\bsteps? (?:today|yesterday|this week)\b"
+                    r"|\bhow (?:much|far) (?:did|have) i walk(?:ed)?\b", re.I)
+_SCREEN_TIME = re.compile(r"\b(?:my )?screen ?time\b|\bhow (?:long|much) (?:was|have) i (?:been )?on my phone\b", re.I)
+_ACTIVITY = re.compile(r"\bhow active (?:was|have) i\b|\bmy (?:activity|health) (?:today|this week|summary|report)\b"
+                       r"|\bmy (?:steps and sleep|sleep and steps)\b", re.I)
+_FORGET_ACTIVITY = re.compile(r"\b(?:forget|delete|erase|clear)\b.{0,20}\b(?:my )?(?:health|activity|step|sleep) "
+                              r"(?:data|history)\b", re.I)
+
+
 def health_rule(original: str, body: str) -> RouteDecision | None:
     text = _clean(body)
 
+    if _FORGET_ACTIVITY.search(text):
+        return RouteDecision(Intent.HEALTH, 0.9, targets.HEALTH, {"quantity": "forget_activity"},
+                             "The user wants the phone's health data deleted from the PC (asks first).")
+    if _ACTIVITY.search(text):
+        return RouteDecision(Intent.HEALTH, 0.9, targets.HEALTH, {"quantity": "activity"},
+                             "The user asks for their steps, sleep and screen time.")
+    if _STEPS.search(text):
+        return RouteDecision(Intent.HEALTH, 0.9, targets.HEALTH, {"quantity": "steps"},
+                             "The user asks how much they walked (from the phone).")
+    if _SCREEN_TIME.search(text):
+        return RouteDecision(Intent.HEALTH, 0.9, targets.HEALTH, {"quantity": "screen_time"},
+                             "The user asks about their screen time (from the phone).")
     if _SLEEP.search(text):
         return RouteDecision(Intent.HEALTH, 0.9, targets.HEALTH, {"quantity": "sleep"},
                              "The user asks about their sleep.")

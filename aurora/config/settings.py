@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "AURORA"
-VERSION = "0.58.2"
+VERSION = "0.59.0"
 
 USER_NAME = "Harry"
 
@@ -321,6 +321,8 @@ GMAIL_SIGNIN_DAYS = 7
 EMAIL_AUDIT_FILE = DATA_DIR / "email_audit.jsonl"
 # The latest end-of-day email report (encrypted like the sign-in: it lists senders and subjects).
 EMAIL_REPORT_FILE = DATA_DIR / "email_report.bin"
+# Steps, sleep and screen time the phone shares (encrypted; aurora/sensors/phone_activity.py).
+PHONE_ACTIVITY_FILE = DATA_DIR / "phone_activity.bin"
 
 # Weather
 #

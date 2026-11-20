@@ -78,6 +78,11 @@ object Sync {
             if (today.ok) remember(context, today.json.optJSONArray("reminders") ?: JSONArray())
             val memories = aurora.get("/api/memories", timeoutMs = 30_000)
             if (memories.ok) Offline.saveMemories(context, memories.json.optJSONArray("memories") ?: JSONArray())
+            // Health days (if tracking and sharing are on), only when they changed. An older AURORA
+            // without /api/health/days answers 404: tried again next time.
+            Health.pending(context)?.let { body ->
+                if (aurora.post("/api/health/days", body, timeoutMs = 20_000).ok) Health.sent(context, body)
+            }
             if (today.ok) lastPull = System.currentTimeMillis()
         } catch (error: IOException) {
             // try again next time

@@ -43,6 +43,7 @@ class MainActivity : Activity(), Live.Listener {
         private const val PICK_FILE = 7
         private const val MIC_FOR_CALL = 4
         private const val SCREENING = 5
+        private const val HEALTH_STEPS = 6
         private const val PICK_FAMILY = 8
         private const val QUEUED = "⏳ Kept on this phone. AURORA gets it as soon as your PC is back, and the reply comes as a notification."
         private const val NEEDS_PC = "⏳ That needs your PC, so it's kept on this phone and goes to AURORA as soon as your PC is back."
@@ -358,6 +359,14 @@ class MainActivity : Activity(), Live.Listener {
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        if (code == HEALTH_STEPS) {
+            if (Health.stepsAllowed(this)) Health.setOn(this, true)
+            else AlertDialog.Builder(this).setMessage("Step counting needs Android's \"Physical activity\" " +
+                "permission. If Android no longer asks, allow it in Settings → Apps → AURORA → Permissions.")
+                .setPositiveButton("OK", null).show()
+            if (tab == "control") show()
+            return
+        }
         if (code == SCREENING) {
             val allowed = Screening.permitted(this)
             Screening.setOn(this, allowed)
@@ -494,6 +503,7 @@ class MainActivity : Activity(), Live.Listener {
             kit.primary("✆   Call AURORA") { callAurora() },
             kit.card(kit.overline("Coming up"), coming),
             emailCard(),
+            healthCard(),
             quick,
             kit.card(kit.overline("Recent"), recent),
         )
@@ -510,6 +520,102 @@ class MainActivity : Activity(), Live.Listener {
             headline.text = if (report == null) "None yet: it's made at the time set in Settings → Gmail on the PC."
                             else "${report.optString("day")}: ${report.optString("headline")}"
         }
+        return card
+    }
+
+    /** Home's health card: today's steps, last night's sleep, screen time (only while tracking is on). */
+    private fun healthCard(): View {
+        if (!Health.on(this)) return View(this).apply { visibility = View.GONE }
+        background { Health.sample(this) }                      // fresh numbers next time the screen is shown
+        val today = Health.recent(this, 1).first()
+        val time = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val sleep = if (today.has("sleep_start"))
+            HealthRules.duration(today.getLong("sleep_end") - today.getLong("sleep_start")) + "  (" +
+                time.format(Date(today.getLong("sleep_start"))) + "–" + time.format(Date(today.getLong("sleep_end"))) + ")"
+            else if (Health.usageAllowed(this)) "not worked out yet" else "needs Usage access (Control)"
+        return kit.tappable(kit.card(
+            kit.overline("Health today"),
+            kit.row(kit.weight(kit.text("Steps", Ui.SMALL, p.muted)), kit.text("%,d".format(today.optLong("steps")), Ui.HEADING, p.text, Ui.medium)),
+            kit.row(kit.weight(kit.text("Sleep (estimate)", Ui.SMALL, p.muted)), kit.text(sleep, Ui.SMALL, p.text)),
+            kit.row(kit.weight(kit.text("Screen time", Ui.SMALL, p.muted)), kit.text(
+                if (today.has("screen_minutes")) HealthRules.duration(today.getInt("screen_minutes") * HealthRules.MINUTE_MS)
+                else "–", Ui.SMALL, p.text)),
+        ), 16f) { showHealthWeek() }
+    }
+
+    private fun showHealthWeek() {
+        val time = SimpleDateFormat("HH:mm", Locale.getDefault())
+        val day = SimpleDateFormat("EEE d MMM", Locale.getDefault())
+        val parse = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val lines = Health.recent(this, 7).joinToString("\n\n") { d ->
+            val date = parse.parse(d.getString("date"))?.let { day.format(it) } ?: d.getString("date")
+            val sleep = if (d.has("sleep_start")) "sleep ${HealthRules.duration(d.getLong("sleep_end") - d.getLong("sleep_start"))} " +
+                "(${time.format(Date(d.getLong("sleep_start")))}–${time.format(Date(d.getLong("sleep_end")))})" else "sleep –"
+            val screen = if (d.has("screen_minutes")) "screen ${HealthRules.duration(d.getInt("screen_minutes") * HealthRules.MINUTE_MS)}"
+                         else "screen –"
+            "$date\n%,d steps · $sleep · $screen".format(d.optLong("steps"))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("The last 7 days")
+            .setView(ScrollView(this).apply {
+                setPadding(kit.px(20), kit.px(8), kit.px(20), kit.px(8))
+                addView(kit.text(lines + "\n\nSleep is estimated from when the phone was left alone at night: " +
+                    "not a medical measurement.", Ui.SMALL, p.text))
+            })
+            .setPositiveButton("Close", null)
+            .show()
+    }
+
+    /** Control's health settings. */
+    private fun healthSettingsCard(): View {
+        val on = Health.on(this)
+        val switch = Switch(this).apply {
+            text = "Track steps, sleep and screen time"
+            textSize = Ui.BODY
+            setTextColor(p.text)
+            isChecked = on
+            setPadding(0, kit.px(8), 0, kit.px(8))
+            setOnCheckedChangeListener { _, value ->
+                when {
+                    !value -> { Health.setOn(this@MainActivity, false); show() }
+                    !Health.hasStepSensor(this@MainActivity) -> {
+                        Health.setOn(this@MainActivity, true); show()
+                        AlertDialog.Builder(this@MainActivity).setMessage("This phone has no step counter, so only " +
+                            "sleep and screen time can be tracked.").setPositiveButton("OK", null).show()
+                    }
+                    Health.stepsAllowed(this@MainActivity) -> { Health.setOn(this@MainActivity, true); show() }
+                    else -> requestPermissions(arrayOf(Health.STEP_PERMISSION!!), HEALTH_STEPS)
+                }
+            }
+        }
+        val card = kit.card(kit.overline("Health"), switch, kit.note(
+            "Steps from the phone's step counter, and screen time and a sleep estimate from when the screen was " +
+            "on and the phone unlocked (never which apps you use). Kept on this phone for 30 days. Estimates for " +
+            "noticing habits, not medical measurements."))
+        if (!on) return card
+        if (!Health.usageAllowed(this)) {
+            card.addView(kit.note("For sleep and screen time, allow AURORA in Android's \"Usage access\" list.", p.warn))
+            card.addView(kit.secondary("Open Usage access") {
+                try { startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+                catch (error: Exception) { startActivity(Intent(Settings.ACTION_SETTINGS)) }
+            })
+        } else card.addView(kit.text("✓ Usage access allowed (sleep and screen time).", Ui.SMALL, p.ok))
+        fun option(label: String, name: String, default: Boolean) = Switch(this).apply {
+            text = label
+            textSize = Ui.BODY
+            setTextColor(p.text)
+            isChecked = Health.option(this@MainActivity, name, default)
+            setPadding(0, kit.px(8), 0, kit.px(8))
+            setOnCheckedChangeListener { _, value -> Health.setOption(this@MainActivity, name, value) }
+        }
+        card.addView(option("Suggest a short walk after two still hours (9:00–21:00)", "nudge", false))
+        card.addView(option("Share with AURORA on my PC (so Chat can answer)", "share", true))
+        card.addView(kit.secondary("Delete the health data on this phone", p.danger) {
+            AlertDialog.Builder(this).setMessage("Delete the steps, sleep and screen time kept on this phone? " +
+                "What the PC already has stays there (\"forget my health data\" in Chat deletes it).")
+                .setPositiveButton("Delete") { _, _ -> Health.clear(this); show() }
+                .setNegativeButton("Cancel", null).show()
+        })
         return card
     }
 
@@ -969,6 +1075,7 @@ class MainActivity : Activity(), Live.Listener {
             kit.card(kit.overline("Pending"), tasks),
             kit.card(kit.overline("Notifications"), notices),
             screeningCard(),
+            healthSettingsCard(),
             kit.card(kit.overline("This phone"), phone, kit.secondary("Sign out of AURORA", p.danger) { confirmSignOut() }),
             settingsCard(),
         )

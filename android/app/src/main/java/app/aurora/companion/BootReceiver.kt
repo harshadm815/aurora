@@ -9,6 +9,7 @@ class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         Alarms.reschedule(context)                     // Android forgets alarms when it restarts
+        Health.schedule(context)                       // the 15-minute step reading, if tracking is on
         LinkService.start(context)
     }
 }

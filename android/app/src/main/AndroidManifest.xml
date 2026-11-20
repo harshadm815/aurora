@@ -22,6 +22,14 @@
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- Health tracking (Health.kt), only once you switch it on in Control: steps from the step-counter
+         chip, and when the screen was on / the phone unlocked (for screen time and a sleep estimate;
+         "Usage access" is granted in Android's settings, and AURORA never reads which apps you use). -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        xmlns:tools="http://schemas.android.com/tools"
+        tools:ignore="ProtectedPermissions" />
 
     <application
         android:allowBackup="false"
@@ -118,6 +126,10 @@
         </receiver>
         <receiver
             android:name=".SmsSent"
+            android:exported="false" />
+        <!-- Health: the 15-minute step reading (only Android's alarm service sends this). -->
+        <receiver
+            android:name=".HealthSample"
             android:exported="false" />
 
         <receiver

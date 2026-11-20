@@ -155,6 +155,11 @@ class MobileBridge:
             return None
         return {"day": report.day, "made": report.made, "headline": report.headline(), "text": report.text()}
 
+    def health_days(self, days: list, device: str) -> int:
+        """Steps, sleep and screen time the phone shared (checked and stored encrypted). Returns how many days."""
+        from aurora.sensors.phone_activity import PhoneActivity
+        return PhoneActivity().save(days, device)
+
     def import_exchange(self, text: str, reply: str, device: str) -> None:
         """A conversation the phone had on its own (offline model) joins the shared one, without asking AURORA
         again: AURORA on the PC then knows what was said, and it appears in Chat ("phone, offline")."""

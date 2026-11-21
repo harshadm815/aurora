@@ -8,6 +8,7 @@ Starts the AURORA Command Centre.
     command_centre.py --phone-helper  lets the paired phone start AURORA while it's closed (no window)
     command_centre.py --train …    run a training job (used by the Training monitor; no window)
     command_centre.py --voice-check / --vision-check   self-tests (no window)
+    command_centre.py --voice-studio JOB.json   make one voiceover (used by Voice Studio; no window)
 
 Only one Command Centre runs per Windows user: launching it again just
 brings the running one to the front.
@@ -85,6 +86,9 @@ def run(argv: list[str] | None = None) -> int:
     argv = list(argv if argv is not None else sys.argv)
     if argv[1:2] == ["--train"]:
         return train(argv[2:])
+    if argv[1:2] == ["--voice-studio"]:
+        from aurora.voice.studio_worker import main as voice_studio
+        return voice_studio(argv[2:])
     if argv[1:2] == ["--voice-check"]:
         return voice_check(argv[2:])
     if argv[1:2] == ["--vision-check"]:

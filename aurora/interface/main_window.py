@@ -30,6 +30,7 @@ from aurora.interface.system_monitor import SystemMonitorView
 from aurora.interface.tools_view import ToolsView
 from aurora.interface.training_monitor import TrainingMonitorView
 from aurora.interface.vision_view import VisionView
+from aurora.interface.voice_studio_view import VoiceStudioView
 from aurora.interface.windows.integration import icon_path
 from aurora.interface.windows.tray import Tray
 
@@ -48,6 +49,7 @@ PAGES = [
     ("Models", ModelManagerView),
     ("Training", TrainingMonitorView),
     ("Vision", VisionView),
+    ("Voice Studio", VoiceStudioView),
     ("Sensors", SensorsView),
     ("Automation", AutomationView),
     ("Phone", PhoneView),

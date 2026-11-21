@@ -57,6 +57,9 @@ def isolated_database(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "PHONE_ACTIVITY_FILE", tmp_path / "phone_activity.bin")
     monkeypatch.setattr(settings, "EMAIL_AUDIT_FILE", tmp_path / "email_audit.jsonl")
     monkeypatch.setattr(settings, "GMAIL_SIGNATURE", "")
+    # Voice Studio: never the real 326 MB model (tests use a stand-in engine), never the real Voiceovers.
+    monkeypatch.setattr(settings, "KOKORO_DIR", tmp_path / "Models" / "tts" / "kokoro")
+    monkeypatch.setattr(settings, "VOICEOVER_DIR", tmp_path / "Documents" / "Voiceovers")
     # The phone service never runs adb or netsh in tests (no USB link, "not on Wi-Fi").
     from aurora.mobile import network as mobile_network, usb as mobile_usb
     monkeypatch.setattr(mobile_usb, "find_adb", lambda: None)

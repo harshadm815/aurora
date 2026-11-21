@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.60.0: Voice Studio (2026-11-21)
+
+### Added
+- **Voice Studio** page: voiceovers from a script with Kokoro-82M (Apache 2.0, commercial use
+  allowed), offline. See `Docs/VOICE_STUDIO.md`.
+  - 41 voices in 7 languages, including American and British English and Hindi.
+  - Speed, pauses from line breaks, blank lines and `[pause 2s]`, and a preview of the first two
+    sentences.
+  - WAV export to `Documents\Voiceovers`, with a `.licence.txt` record next to each file.
+  - Kokoro runs in its own process (`--voice-studio`), loaded once while the page is in use.
+
 ## 0.59.0 and phone app 0.13.0: Health tracking on the phone (2026-11-20)
 
 ### Added

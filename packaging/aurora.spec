@@ -40,11 +40,19 @@ hidden += ["ch_ppocr_v3_det.text_detect", "ch_ppocr_v3_rec.text_recognize", "ch_
 # and Chromium's resources).
 hidden += ["PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets"]
 
+# Voice Studio: Kokoro (kokoro-onnx) runs in its own process (`--voice-studio`), imported only there.
+# eSpeak NG (espeakng_loader) brings its own espeak-ng.dll and pronunciation data; the 326 MB model
+# itself stays in Models/tts/kokoro in the data folder.
+hidden += collect_submodules("kokoro_onnx") + collect_submodules("phonemizer") + ["espeakng_loader"]
+
 datas = [(ICON, os.path.join("aurora", "interface", "assets"))]
 datas += collect_data_files("rapidocr_onnxruntime")      # OCR models and config
 datas += collect_data_files("vosk")
 datas += collect_data_files("piper")                     # espeak-ng pronunciation data (Piper voice)
+datas += collect_data_files("kokoro_onnx") + collect_data_files("phonemizer")
+datas += collect_data_files("espeakng_loader")            # espeak-ng-data (Voice Studio pronunciation)
 binaries = collect_dynamic_libs("vosk")                  # libvosk.dll and its runtime
+binaries += collect_dynamic_libs("espeakng_loader")      # espeak-ng.dll
 
 a = Analysis(
     [os.path.join(ROOT, "command_centre.py")],

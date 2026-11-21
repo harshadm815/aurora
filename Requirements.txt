@@ -15,6 +15,11 @@ piper-tts==1.8.0      # natural offline voice (GPL-3.0; voices downloaded into M
 # Vision (optional; the detection model is downloaded separately, see README)
 opencv-python==5.0.0.93
 rapidocr-onnxruntime==1.2.3
+# Voice Studio: Kokoro-82M (weights Apache 2.0, downloaded into Models/tts/kokoro, see Docs/VOICE_STUDIO.md).
+# kokoro-onnx declares Python <3.14 but is pure Python and works on 3.14: install it with
+#   pip install --no-deps --ignore-requires-python kokoro-onnx==0.6.1
+phonemizer==3.6.0        # GPL-3.0
+espeakng-loader==0.2.4   # bundles eSpeak NG (GPL-3.0)
 pillow==13.0.0        # image decoding, EXIF orientation (was already installed for OCR)
 
 # Phone app: signatures from the phone's key, the home Wi-Fi certificate (aurora/mobile/)

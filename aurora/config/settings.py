@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "AURORA"
-VERSION = "0.59.0"
+VERSION = "0.60.0"
 
 USER_NAME = "Harry"
 
@@ -349,6 +349,9 @@ VOICE_RECOGNISER = "vosk"
 VOICE_SYNTHESISER = "piper"         # "piper" (natural, needs a voice in PIPER_VOICE_DIR) or "sapi" (Windows)
 PIPER_VOICE_DIR = PROJECT_ROOT / "Models" / "tts" / "piper"
 PIPER_VOICE = "en_US-ljspeech-medium"   # file name (without .onnx) of the Piper voice to use
+# Voice Studio (aurora/voice/studio.py): Kokoro-82M (Apache 2.0) for voiceovers, and where they're saved.
+KOKORO_DIR = PROJECT_ROOT / "Models" / "tts" / "kokoro"
+VOICEOVER_DIR = PROJECT_ROOT / "Documents" / "Voiceovers"
 # A provider that processes speech outside this PC is refused unless this is on
 # (and it then goes through the network gate). No such provider is built in yet.
 VOICE_ALLOW_EXTERNAL = False

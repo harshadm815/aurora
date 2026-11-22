@@ -5,11 +5,12 @@ Every configurable value lives here so other modules never hardcode
 model names, paths or versions.
 """
 
+import os
 import sys
 from pathlib import Path
 
 APP_NAME = "AURORA"
-VERSION = "0.61.0"
+VERSION = "0.62.0"
 
 USER_NAME = "Harry"
 
@@ -137,6 +138,8 @@ PERMISSION_GRANTS: dict[str, list[str]] = {
     "GmailReply": ["network", "email.read", "email.send"],
     # Emergency calls (Settings → Alerts): your channel's public view counts, with your API key.
     "YouTube": ["network"],
+    # Self-development: Chat requests become tasks for the Develop page (each starts only after your yes).
+    "Develop": ["self.develop"],
     "Wikipedia": ["network"],  # Sends the topic to en.wikipedia.org.
     "arXiv": ["network"],      # Sends the topic to export.arxiv.org.
     # Reads .txt/.md/.pdf files, only inside DOCUMENTS_DIR.
@@ -336,6 +339,14 @@ ALERTS_PENDING_FILE = DATA_DIR / "alerts_pending.bin"
 ALERT_EMAIL_MINUTES = 5          # how often email is checked for alerts
 ALERT_YOUTUBE_MINUTES = 15       # and YouTube (each check costs a few of YouTube's 10,000 daily units)
 ALERT_CALL_GAP_MINUTES = 10      # at most one call in this time; more alerts come as notifications
+
+# Self-development (aurora/develop, Docs/SELF_DEVELOPMENT.md): Claude Code makes changes you ask for, in a
+# separate copy of the code, inside the fence (aurora/develop/fence.py); you approve before anything merges.
+CLAUDE_CODE = Path.home() / ".local" / "bin" / "claude.exe"
+DEVELOP_DIR = DATA_DIR / "develop"           # the task list and test reports
+# The tasks' copies of the code: outside the AURORA folder, away from your data and settings.
+DEVELOP_WORK = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "AURORA-develop" / "work"
+DEVELOP_SUGGESTIONS_PER_DAY = 2   # AURORA's own ideas (from its log), each waiting for your OK
 
 # Weather
 #

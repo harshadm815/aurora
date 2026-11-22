@@ -815,12 +815,36 @@ def vision_rule(original: str, body: str) -> RouteDecision | None:
 # Commands addressed to AURORA's memory. Anything else in the message
 # ("remember that the weather in Pune was great") is the thing to store,
 # not a competing request, so these never trigger clarification.
+
+# --- Self-development -----------------------------------------------------------------
+
+_DEVELOP = re.compile(
+    r"^\s*(?:aurora,?\s+)?(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?"
+    r"(?:(?:change|update|modify|edit|improve|fix|extend)\s+your\s+(?:own\s+)?code"
+    r"|improve\s+yourself|develop\s+yourself|upgrade\s+yourself|self-?develop)"
+    # then the end, or what to change: "…code so that …", "…code to …", "…yourself: …" (not "code words",
+    # "code-name", "yourself at chess")
+    r"(?:\s*[?.!]*\s*$|\s*[,:;-]\s+|\s+(?:so\s+(?:that\s+)?|to\s+|and\s+|by\s+))(?P<request>.*)$", re.I | re.S)
+
+
+def develop_rule(original: str, body: str) -> RouteDecision | None:
+    match = _DEVELOP.match(body or original)
+    if not match:
+        return None
+    request = match.group("request").strip(" ?.!")
+    if not any(ch.isalnum() for ch in request):
+        request = ""                      # "can you improve yourself?": the tool asks what to change
+    return RouteDecision(Intent.DEVELOP, 0.93, targets.DEVELOP, {"request": request},
+                         "The user asks AURORA to change its own code (Claude Code, after a yes).")
+
+
 _EXPLICIT_COMMANDS = {Intent.REMEMBER, Intent.FORGET, Intent.MEMORY_CONTROL, Intent.EPISODES, Intent.ROUTINES,
-                      Intent.SCHEDULE, Intent.UNDO}
+                      Intent.SCHEDULE, Intent.UNDO, Intent.DEVELOP}
 
 DEFAULT_RULES: tuple[Rule, ...] = (
     automation_rules.schedule_rule,      # first: "every day at 7 turn on …" is a task, never a switch now
     automation_rules.undo_rule,
+    develop_rule,                        # "change your code so that ..." before any topic rule
     calculator_rule,
     numbers_rule,
     weather_rule,

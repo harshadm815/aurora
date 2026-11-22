@@ -19,6 +19,7 @@ from aurora.tool_plugins.numbers import NumbersTool
 from aurora.tool_plugins.news import NewsTool
 from aurora.tool_plugins.gmail import GmailTool
 from aurora.tool_plugins.gmail_reply import GmailReplyTool
+from aurora.tool_plugins.develop import DevelopTool
 from aurora.tool_plugins.research import ArxivTool, WikipediaTool
 from aurora.tool_plugins.sensors import HealthTool, SensorsTool
 from aurora.sensors.hub import SensorHub
@@ -47,6 +48,7 @@ def default_tools(
         NewsTool(),
         gmail := GmailTool(),
         GmailReplyTool(gmail),
+        DevelopTool(),
         DocumentsTool(),
         KnowledgeTool(),
         CameraTool(),

@@ -44,6 +44,7 @@ INTENT_TOOLS = {
     Intent.NEWS: "News",
     Intent.EMAIL: "Gmail",
     Intent.EMAIL_REPLY: "GmailReply",
+    Intent.DEVELOP: "Develop",
     Intent.DOCUMENTS: "Documents",
     Intent.KNOWLEDGE_BASE: "Knowledge",
     Intent.VISION: "Camera",

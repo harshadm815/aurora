@@ -240,6 +240,16 @@ class Backend(QObject):
         self._alerts_busy = False
         self._report_timer.timeout.connect(self.check_alerts)
         self._report_timer.start(60_000)
+        # Self-development (Develop page): tasks for Claude Code, and AURORA's suggestions from its log
+        # (looked for 10 minutes after start, then every 6 hours; each waits for your OK).
+        from aurora.develop import manager as develop_manager
+        self.developer = develop_manager.Developer(parent=self)
+        develop_manager.current = self.developer
+        QTimer.singleShot(30_000, self.developer.pump)     # a task queued before AURORA closed starts again
+        self._suggest_timer = QTimer(self)
+        self._suggest_timer.timeout.connect(self.suggest_improvements)
+        self._suggest_timer.start(6 * 3600 * 1000)
+        QTimer.singleShot(10 * 60 * 1000, self.suggest_improvements)
         # Alerts the phone helper found while AURORA was closed (it started AURORA to ring you): rung as
         # soon as the phone service is up; after 3 minutes without it, shown on the PC instead.
         self.mobile_changed.connect(lambda on: on and self.deliver_pending_alerts())
@@ -738,6 +748,11 @@ class Backend(QObject):
         if waiting:
             logger.info("Alerts: %d alert(s) from while AURORA was closed", len(waiting))
             self.deliver_alerts(waiting)
+
+    def suggest_improvements(self) -> None:
+        """AURORA's own improvement ideas from recurring errors in its log (they wait for your OK)."""
+        self.run_io(self.developer.suggest, lambda added: None,
+                    lambda error: logger.warning("Develop: suggestions failed (%s)", type(error).__name__))
 
     def test_alert(self) -> bool:
         """Settings → Alerts → Test call: rings the phone like a real alert. False if no phone is linked."""

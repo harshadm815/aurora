@@ -17,6 +17,7 @@ DESCRIPTIONS = {
     "Wikipedia": "Encyclopedia summaries with links (needs network and RESEARCH_CONTACT)",
     "arXiv": "Research papers (needs network)",
     "News": "News on any topic, only when you ask: sources, dates, links and how well each story is confirmed (needs network)",
+    "Develop": "Changes AURORA's own code through Claude Code, after your yes, inside the fence (protected areas can't be touched); you approve each result on the Develop page",
     "GmailReply": "Replies to your email, drafted from your words and sent only after your yes to that exact message; logged (needs email.send and Google's send permission)",
     "Gmail": "Your Gmail, read-only, after you connect it in Settings: overview, important and unanswered mail, search, summaries (needs network and email.read)",
     "Documents": "Lists, searches and reads files in your Documents folder only",

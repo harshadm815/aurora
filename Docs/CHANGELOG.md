@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.62.0: Self-development (2026-11-22)
+
+### Added
+- **AURORA improves its own code with Claude Code** (Develop page, or "change your code so that …" in
+  Chat, which asks first). See `Docs/SELF_DEVELOPMENT.md`.
+  - **Nothing AURORA writes runs before you've read it.** Claude Code works restricted (read and edit
+    only) in a separate copy outside the AURORA folder.
+  - **The fence is checked on the real change:** protected areas, git control files, files git ignores
+    and links are all refused. Then the commit you'll read is recorded and the copy deleted.
+  - **A capability scan** marks lines to read closely.
+  - **On your "Test and apply":** the tests run on a fresh copy of exactly that commit, with results
+    from a report outside it and a tripwire on protected files and git's settings. Then exactly that
+    commit is merged.
+  - **Documentation-only changes** may apply themselves if you tick that.
+  - **Rebuild and restart** from the page.
+- **AURORA suggests fixes** for errors that keep recurring in its log (at most 2 a day; they wait for
+  your OK). They're built from fixed wording, so log text can't inject instructions.
+- **Reviewed in three adversarial rounds before release,** plus one real end-to-end run (details in
+  the doc).
+
 ## 0.61.0 and phone app 0.14.0: Emergency calls (2026-11-22)
 
 ### Added

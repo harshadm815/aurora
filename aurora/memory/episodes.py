@@ -83,6 +83,8 @@ def summarize(decision: RouteDecision) -> str | None:
         return "Managed your reminders"
     if intent is Intent.EMAIL:
         return "Checked Gmail"               # never which emails or what was searched
+    if intent is Intent.DEVELOP:
+        return "Asked for a change to my code"
     if intent is Intent.EMAIL_REPLY:
         return "Prepared an email reply"     # never to whom or what it said
     if intent is Intent.DEVICES:

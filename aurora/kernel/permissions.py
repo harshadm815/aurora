@@ -30,6 +30,7 @@ class Permission(Enum):
     AUTOMATION = "automation"            # scheduled tasks that run without asking each time
     EMAIL_READ = "email.read"            # read your Gmail (after you connect it; read-only)
     EMAIL_SEND = "email.send"            # send replies you approved, one yes per email
+    SELF_DEVELOP = "self.develop"        # ask Claude Code to change AURORA's code (inside the fence; you approve)
 
 
 class PermissionDeniedError(PermissionError):

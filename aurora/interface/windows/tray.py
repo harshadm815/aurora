@@ -79,6 +79,14 @@ class Tray(QObject):
         self.icon.messageClicked.connect(self._message_clicked)
         backend.gmail_signin_ending.connect(self.gmail_signin_ending)
         backend.gmail_reconnected.connect(lambda ok, message: self.notify("AURORA: Gmail", message, warning=not ok))
+        backend.developer.finished.connect(lambda task_id, status: self.notify(
+            "AURORA: self-development", {
+                "review": f"Task #{task_id} is ready for you to read on the Develop page (nothing has run). Then "
+                          "Test and apply, or Reject.",
+                "applied": f"Task #{task_id} passed its tests and was applied. Rebuild AURORA to use it (Develop page).",
+                "refused": f"Task #{task_id} touched a protected area, so the change was thrown away.",
+            }.get(status, f"Task #{task_id} didn't work out: see the Develop page."),
+            warning=status not in ("review", "applied")))
         backend.alert_raised.connect(lambda text, rang: self.notify(
             "AURORA: calling your phone" if rang else "AURORA: needs your attention", text, warning=True))
 

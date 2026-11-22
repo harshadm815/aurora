@@ -30,6 +30,7 @@ class Intent(Enum):
     SCHEDULE = "schedule"           # Add, list, pause or delete scheduled tasks.
     EMAIL = "email"                 # Check, search or summarise the user's Gmail (read-only).
     EMAIL_REPLY = "email_reply"     # Draft a reply to an email; sent only after the user's yes.
+    DEVELOP = "develop"             # Ask Claude Code to change AURORA's code (after a yes; you approve the result).
     BRIEFING = "briefing"           # Today's reminders, scheduled tasks and recent research.
     UNDO = "undo"                   # Reverse the last reversible action (asks first).
     CLARIFY = "clarify"             # Too ambiguous: ask the user what they meant.

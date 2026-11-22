@@ -57,6 +57,10 @@ def isolated_database(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "PHONE_ACTIVITY_FILE", tmp_path / "phone_activity.bin")
     monkeypatch.setattr(settings, "EMAIL_AUDIT_FILE", tmp_path / "email_audit.jsonl")
     monkeypatch.setattr(settings, "GMAIL_SIGNATURE", "")
+    # Emergency calls: never the real YouTube key, alert history or waiting alerts.
+    monkeypatch.setattr(settings, "YOUTUBE_FILE", tmp_path / "youtube.bin")
+    monkeypatch.setattr(settings, "ALERTS_STATE_FILE", tmp_path / "alerts_state.json")
+    monkeypatch.setattr(settings, "ALERTS_PENDING_FILE", tmp_path / "alerts_pending.bin")
     # Voice Studio: never the real 326 MB model (tests use a stand-in engine), never the real Voiceovers.
     monkeypatch.setattr(settings, "KOKORO_DIR", tmp_path / "Models" / "tts" / "kokoro")
     monkeypatch.setattr(settings, "VOICEOVER_DIR", tmp_path / "Documents" / "Voiceovers")

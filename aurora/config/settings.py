@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "AURORA"
-VERSION = "0.60.0"
+VERSION = "0.61.0"
 
 USER_NAME = "Harry"
 
@@ -135,6 +135,8 @@ PERMISSION_GRANTS: dict[str, list[str]] = {
     # Replies you approve, one yes per email (Settings → Gmail → Allow replies… asks Google too).
     # Remove the line and AURORA can't send email at all.
     "GmailReply": ["network", "email.read", "email.send"],
+    # Emergency calls (Settings → Alerts): your channel's public view counts, with your API key.
+    "YouTube": ["network"],
     "Wikipedia": ["network"],  # Sends the topic to en.wikipedia.org.
     "arXiv": ["network"],      # Sends the topic to export.arxiv.org.
     # Reads .txt/.md/.pdf files, only inside DOCUMENTS_DIR.
@@ -225,6 +227,9 @@ NETWORK_SERVICES = {
     "GmailReply": {"name": "Gmail (replies)", "hosts": ["oauth2.googleapis.com", "gmail.googleapis.com"],
                    "purpose": "sending a reply you approved",
                    "sends": "that one reply, exactly as you approved it"},
+    "YouTube": {"name": "YouTube", "hosts": ["www.googleapis.com", "youtube.googleapis.com"],
+                "purpose": "your channel's view counts, for emergency calls",
+                "sends": "your YouTube API key and channel; nothing else"},
     # Publisher feeds (NEWS_FEEDS below) are added to News's hosts at start.
     "News": {"name": "News", "hosts": ["api.gdeltproject.org", "news.google.com", "api.search.brave.com"],
              "purpose": "the news search you asked for",
@@ -323,6 +328,14 @@ EMAIL_AUDIT_FILE = DATA_DIR / "email_audit.jsonl"
 EMAIL_REPORT_FILE = DATA_DIR / "email_report.bin"
 # Steps, sleep and screen time the phone shares (encrypted; aurora/sensors/phone_activity.py).
 PHONE_ACTIVITY_FILE = DATA_DIR / "phone_activity.bin"
+# Emergency calls (aurora/alerts): the YouTube API key and channel (encrypted), what has already
+# called you (ids only), and alerts the closed-app helper found for AURORA to ring (encrypted).
+YOUTUBE_FILE = DATA_DIR / "youtube.bin"
+ALERTS_STATE_FILE = DATA_DIR / "alerts_state.json"
+ALERTS_PENDING_FILE = DATA_DIR / "alerts_pending.bin"
+ALERT_EMAIL_MINUTES = 5          # how often email is checked for alerts
+ALERT_YOUTUBE_MINUTES = 15       # and YouTube (each check costs a few of YouTube's 10,000 daily units)
+ALERT_CALL_GAP_MINUTES = 10      # at most one call in this time; more alerts come as notifications
 
 # Weather
 #

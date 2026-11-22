@@ -242,7 +242,11 @@ object Calls {
             val notification = Notification.Builder(context, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle("AURORA is calling")
-                .setContentText(if (reason == "reminder") "A reminder" else "Tap to answer")
+                .setContentText(when (reason) {
+                    "reminder" -> "A reminder"
+                    "alert" -> "Something needs your attention"
+                    else -> "Tap to answer"
+                })
                 .setCategory(Notification.CATEGORY_CALL)
                 .setOngoing(true)
                 .setContentIntent(screen)

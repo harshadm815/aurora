@@ -250,6 +250,7 @@ class SettingsView(BaseView):
                         "\"find the email about …\". Setup: Docs/GMAIL_SETUP.md.", "Faint", wrap=True))
         self.body.addWidget(gmail)
         self._refresh_gmail()
+        self._build_alerts(values)
 
         network = Panel("Internet and network")
         form = QFormLayout()
@@ -499,6 +500,142 @@ class SettingsView(BaseView):
     def _gmail_auth(self):
         from aurora.tool_plugins.gmail import service
         return service()[0]
+
+    # --- Emergency calls ----------------------------------------------------------------
+
+    def _build_alerts(self, values: dict):
+        alerts = Panel("Emergency calls (AURORA rings your phone)")
+        self.alerts_on = QCheckBox("Call my phone when something needs me")
+        self.alerts_on.setChecked(bool(values.get("alerts_on")))
+        self.alerts_email = QCheckBox("Emails about meetings or money (never offers, subscriptions or possible scams)")
+        self.alerts_email.setChecked(bool(values.get("alerts_email", True)))
+        self.alerts_youtube = QCheckBox("YouTube: a video (or the channel) crosses")
+        self.alerts_youtube.setChecked(bool(values.get("alerts_youtube", True)))
+        self.alerts_views = QSpinBox()
+        self.alerts_views.setRange(100, 1_000_000_000)
+        self.alerts_views.setSingleStep(1000)
+        self.alerts_views.setGroupSeparatorShown(True)
+        self.alerts_views.setValue(int(values.get("alerts_views", 10_000)))
+        self.alerts_views.setSuffix(" views")
+        self.alerts_views.setKeyboardTracking(False)   # typing 50000 saves 50000, not 5, 50, 500 …
+        self.alerts_closed = QCheckBox("Also while AURORA is closed (a small helper keeps checking; the PC must be on)")
+        self.alerts_closed.setChecked(bool(values.get("mobile_launcher")))
+        self.alerts_closed.setToolTip("The same helper as \"Let my phone start AURORA\" on the Phone page. When it "
+                                      "finds something, it starts AURORA in the notification area, which rings you.")
+        alerts.add(self.alerts_on)
+        alerts.add(self.alerts_email)
+        youtube_row = QHBoxLayout()
+        youtube_row.addWidget(self.alerts_youtube)
+        youtube_row.addWidget(self.alerts_views)
+        youtube_row.addStretch(1)
+        alerts.add_layout(youtube_row)
+        key_row = QHBoxLayout()
+        self.youtube_key = QLineEdit()
+        self.youtube_key.setEchoMode(QLineEdit.Password)
+        self.youtube_key.setPlaceholderText("YouTube API key (Docs/ALERTS.md says how to make one)")
+        self.youtube_channel = QLineEdit()
+        self.youtube_channel.setPlaceholderText("Your channel: @handle or link")
+        self.youtube_save = QPushButton("Save YouTube")
+        self.youtube_save.clicked.connect(self._save_youtube)
+        for widget in (self.youtube_key, self.youtube_channel, self.youtube_save):
+            key_row.addWidget(widget)
+        alerts.add_layout(key_row)
+        alerts.add(self.alerts_closed)
+        test_row = QHBoxLayout()
+        self.alerts_test = QPushButton("Test call")
+        self.alerts_test.setToolTip("Rings your phone now, like a real alert.")
+        self.alerts_test.clicked.connect(self._test_alert)
+        self.alerts_check = QPushButton("Check now")
+        self.alerts_check.clicked.connect(self._check_alerts_now)
+        test_row.addWidget(self.alerts_test)
+        test_row.addWidget(self.alerts_check)
+        test_row.addStretch(1)
+        alerts.add_layout(test_row)
+        self.alerts_note = alerts.add(label("", "Faint", wrap=True))
+        alerts.add(label("The phone rings with AURORA's call screen; answer and AURORA says what happened. At most one "
+                         "call every 10 minutes (more come as notifications). Needs the phone's \"Stay connected\" on. "
+                         "Details: Docs/ALERTS.md.", "Faint", wrap=True))
+        for box in (self.alerts_on, self.alerts_email, self.alerts_youtube):
+            box.toggled.connect(lambda _: self._save_alerts())
+        self.alerts_views.valueChanged.connect(lambda _: self._save_alerts())
+        self.alerts_closed.toggled.connect(self._alerts_when_closed)
+        self.body.addWidget(alerts)
+        self._note_alerts()
+
+    def _save_alerts(self):
+        self.backend.save_preferences({"alerts_on": self.alerts_on.isChecked(),
+                                       "alerts_email": self.alerts_email.isChecked(),
+                                       "alerts_youtube": self.alerts_youtube.isChecked(),
+                                       "alerts_views": self.alerts_views.value()})
+        if self.alerts_on.isChecked():
+            self.backend.check_alerts()
+        self._note_alerts()
+
+    def _alerts_when_closed(self, on: bool):
+        self.backend.save_preferences({"mobile_launcher": on})
+        try:
+            from aurora.mobile import launcher
+            launcher.set_helper_startup(on)
+        except Exception as error:
+            self._note_alerts(f"Saved, but Windows sign-in couldn't be changed: {error}")
+            return
+        self._note_alerts()
+
+    def _note_alerts(self, note: str = ""):
+        from aurora.alerts import youtube
+        config = youtube.load()
+        parts = []
+        if config.get("channel_id"):
+            parts.append(f"YouTube: {config.get('channel_title', 'your channel')}.")
+            self.youtube_channel.setPlaceholderText(config.get("channel_title", "") + " (saved)")
+            self.youtube_key.setPlaceholderText("API key saved (type a new one to replace it)")
+        elif self.alerts_youtube.isChecked():
+            parts.append("YouTube: add your API key and channel.")
+        for source, problem in self.backend.alerts.problems.items():
+            parts.append(f"Last {source} check failed: {problem}")
+        if self.alerts_on.isChecked() and self.backend.mobile is None:
+            parts.append("The phone connection is off (Phone page), so AURORA can't call.")
+        self.alerts_note.setText(" ".join(parts + ([note] if note else [])))
+
+    def _save_youtube(self):
+        from aurora.alerts import youtube
+        from aurora.network import gate
+        key = self.youtube_key.text().strip() or youtube.load().get("api_key", "")
+        channel = self.youtube_channel.text().strip()
+        if not key or not channel:
+            self._note_alerts("Enter the API key and your channel's @handle or link.")
+            return
+        gate.approve("YouTube")                   # pressing Save is your yes to asking YouTube
+        self.youtube_save.setEnabled(False)
+
+        def find():
+            found = youtube.YouTubeClient(key, gate.client("YouTube", timeout=20)).find_channel(channel)
+            youtube.save({"api_key": key, **found})
+            return found
+
+        def done(found):
+            self.youtube_save.setEnabled(True)
+            self.youtube_key.clear()
+            self.youtube_channel.clear()
+            self._note_alerts(f"Saved: {found['channel_title']}.")
+
+        def failed(error):
+            self.youtube_save.setEnabled(True)
+            self._note_alerts(f"Not saved: {error}")
+
+        self.backend.run_io(find, done, failed)
+
+    def _check_alerts_now(self):
+        if not self.backend.preferences.get("alerts_on"):
+            self._note_alerts("Switch emergency calls on first.")
+        elif self.backend.check_alerts(force=True, then=lambda: self._note_alerts("Checked.")):
+            self._note_alerts("Checking…")
+        else:
+            self._note_alerts("A check is already running.")
+
+    def _test_alert(self):
+        self._note_alerts("Ringing your phone…" if self.backend.test_alert() else
+                          "No phone connection: switch on the phone service on the Phone page.")
 
     def _refresh_gmail(self, note: str = ""):
         from aurora.email.oauth import AuthError

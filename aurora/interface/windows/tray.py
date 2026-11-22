@@ -79,6 +79,8 @@ class Tray(QObject):
         self.icon.messageClicked.connect(self._message_clicked)
         backend.gmail_signin_ending.connect(self.gmail_signin_ending)
         backend.gmail_reconnected.connect(lambda ok, message: self.notify("AURORA: Gmail", message, warning=not ok))
+        backend.alert_raised.connect(lambda text, rang: self.notify(
+            "AURORA: calling your phone" if rang else "AURORA: needs your attention", text, warning=True))
 
     def gmail_signin_ending(self, ends_at: float, ended: bool) -> None:
         from datetime import datetime

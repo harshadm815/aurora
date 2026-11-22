@@ -85,7 +85,7 @@ class CallAudio(private val context: Context, private val reason: String, privat
             while (true) {
                 try {
                     val query = "reason=" + URLEncoder.encode(callReason, "UTF-8") + "&text=" +
-                        URLEncoder.encode(text.take(300), "UTF-8")
+                        URLEncoder.encode(text.take(600), "UTF-8")
                     socket = Aurora.get(context).openCall("/api/call?$query")
                     socket!!.soTimeout = 0                         // the PC talks when it has something to say
                     listener.onConnected()

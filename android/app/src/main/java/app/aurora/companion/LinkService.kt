@@ -192,6 +192,11 @@ class LinkService : Service(), Live.Listener {
                 } else Alarms.remind(this, event.optString("text"))
             }
             "call" -> Calls.ring(this, event.optString("reason", "pc"), "")
+            // Emergency calls (Settings → Alerts on the PC): kept as a notification, and rings if it should.
+            "alert" -> {
+                notify(CHANNEL_REMINDERS, "AURORA: needs your attention", event.optString("text"))
+                if (event.optBoolean("ring")) Calls.ring(this, "alert", event.optString("text"))
+            }
             "email_report" -> notify(CHANNEL_REPLIES, "Your email report", event.optString("headline"),
                 PendingIntent.getActivity(this, 2, Intent(this, MainActivity::class.java)
                     .putExtra(MainActivity.OPEN, "email_report").addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),

@@ -92,8 +92,13 @@ def _walk(part: dict, plain: list, html_parts: list, attachments: list) -> None:
 def parse(message: dict) -> Email:
     """A Gmail API message (format "full" or "metadata") as an Email."""
     payload = message.get("payload") or {}
-    headers = {h.get("name", ""): h.get("value", "") for h in payload.get("headers") or []}
-    headers = {k: v for k, v in headers.items() if k in KEEP_HEADERS}
+    # The first copy of each header: Gmail adds its own Authentication-Results at the top, and a
+    # sender can plant a fake "dkim=pass" lower down, which must never win.
+    headers: dict[str, str] = {}
+    for h in payload.get("headers") or []:
+        name = h.get("name", "")
+        if name in KEEP_HEADERS and name not in headers:
+            headers[name] = h.get("value", "")
     sender = getaddresses([headers.get("From", "")])
     name, address = sender[0] if sender else ("", "")
     try:

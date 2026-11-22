@@ -131,6 +131,11 @@ def run(argv: list[str] | None = None) -> int:
     guard = SingleInstance()
     if not guard.acquire(message=WAKE if options.wake else SHOW):
         return 0   # Already running: it has been asked to show its window (or to wake up).
+    try:                                             # the phone helper stops watching for alerts now:
+        from aurora.mobile import launcher as phone_launcher   # only one of us checks at a time
+        phone_launcher.stop_helper()
+    except Exception:
+        logger.warning("Couldn't ask the phone helper to stop")
 
     from aurora.interface.backend import Backend
     from aurora.interface.main_window import MainWindow

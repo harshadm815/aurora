@@ -48,6 +48,7 @@ object Format {
         "message" -> (if (source == "phone") "You asked: " else "On the PC: ") + text.take(80)
         "reminder" -> "Reminder: " + text.take(80)
         "call" -> "AURORA called"
+        "alert" -> "Alert: " + text.take(80)
         "file" -> "File from your PC: $name"
         else -> kind
     }

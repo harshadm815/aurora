@@ -179,6 +179,7 @@ class Backend(QObject):
     email_report_ready = Signal(object)       # the end-of-day email report was made (aurora.email.report.Report)
     gmail_signin_ending = Signal(float, bool) # Google ends the Gmail sign-in at (epoch seconds), already ended?
     gmail_reconnected = Signal(bool, str)     # a Reconnect finished: worked?, message
+    alert_raised = Signal(str, bool)          # an emergency alert: what AURORA says, did it ring the phone?
 
     def __init__(self, engine_factory: Callable | None = None, parent=None):
         super().__init__(parent)
@@ -233,7 +234,16 @@ class Backend(QObject):
         self._report_timer = QTimer(self)
         self._report_timer.timeout.connect(self.check_email_report)
         self._report_timer.timeout.connect(self.check_gmail_signin)
+        # Emergency calls (aurora/alerts): Gmail and YouTube checked on the same minute timer.
+        from aurora.alerts.watcher import Watcher
+        self.alerts = Watcher(self.preferences)
+        self._alerts_busy = False
+        self._report_timer.timeout.connect(self.check_alerts)
         self._report_timer.start(60_000)
+        # Alerts the phone helper found while AURORA was closed (it started AURORA to ring you): rung as
+        # soon as the phone service is up; after 3 minutes without it, shown on the PC instead.
+        self.mobile_changed.connect(lambda on: on and self.deliver_pending_alerts())
+        QTimer.singleShot(180_000, lambda: self.deliver_pending_alerts(without_phone=True))
         self.mobile = None                      # the Mobile Companion's server, while switched on
         self.pressure = performance.Pressure()
         self.performance_reduced = False
@@ -668,6 +678,73 @@ class Backend(QObject):
         self.email_reporter.busy = True
         self.run_io(lambda: self.email_reporter.make(now), self._email_report_made,
                     lambda error: logger.warning("Email report couldn't be made: %s", type(error).__name__))
+        return True
+
+    def check_alerts(self, force: bool = False, then=None) -> bool:
+        """Runs due alert checks in the background. True if a check was started; [then] is called
+        (on the window's thread) when it finishes."""
+        if self._alerts_busy or not self.preferences.get("alerts_on"):
+            return False
+        if not force and not (self.alerts.due("email") or self.alerts.due("youtube")):
+            return False
+        self._alerts_busy = True
+
+        def done(alerts):
+            self._alerts_busy = False
+            self.deliver_alerts(alerts)
+            if then:
+                then()
+
+        def failed(error):
+            self._alerts_busy = False
+            logger.warning("Alerts: check failed (%s)", type(error).__name__)
+            if then:
+                then()
+
+        self.run_io(lambda: self.alerts.check(force=force), done, failed)
+        return True
+
+    def deliver_alerts(self, alerts) -> None:
+        """Rings the phone once for what calls (the rest are notifications) and shows them on the PC."""
+        if not alerts:
+            return
+        phone = self.mobile is not None
+        if not phone:                                  # nothing can ring: show them here, keep the call slot
+            for alert in alerts:
+                self.alert_raised.emit(alert.text, False)
+            return
+        spoken, quiet = self.alerts.calls(alerts)
+        if spoken:
+            logger.info("Alerts: calling the phone (%d alert(s))", len(alerts) - len(quiet))
+            if phone:
+                self.mobile.events.publish("alert", text=spoken, ring=True)
+            self.alert_raised.emit(spoken, phone)
+        for alert in quiet:
+            if phone:
+                self.mobile.events.publish("alert", text=alert.text, ring=False)
+            self.alert_raised.emit(alert.text, False)
+
+    def deliver_pending_alerts(self, without_phone: bool = False) -> None:
+        """Alerts the closed-app helper kept. Taken only when the phone service runs (or, with
+        without_phone, to show them on the PC when it never came up)."""
+        from aurora.alerts.watcher import take_pending
+        if self.mobile is None and not without_phone:
+            return
+        try:
+            waiting = take_pending()
+        except Exception:
+            logger.warning("Alerts: couldn't read the helper's alerts")
+            return
+        if waiting:
+            logger.info("Alerts: %d alert(s) from while AURORA was closed", len(waiting))
+            self.deliver_alerts(waiting)
+
+    def test_alert(self) -> bool:
+        """Settings → Alerts → Test call: rings the phone like a real alert. False if no phone is linked."""
+        if self.mobile is None:
+            return False
+        self.mobile.events.publish("alert", text="This is a test call from AURORA. Emergency calls are working.",
+                                   ring=True)
         return True
 
     @staticmethod

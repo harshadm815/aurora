@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.61.0 and phone app 0.14.0: Emergency calls (2026-11-22)
+
+### Added
+- **AURORA rings your phone when something needs you** (Settings → Emergency calls). See
+  `Docs/ALERTS.md`.
+  - **Email:** meetings or money only. Offers, subscriptions and possible scams never call, and money
+    emails need Gmail's DKIM/SPF pass.
+  - **YouTube:** a video or the channel crossing 10,000 views, using an API key (no 7-day sign-in).
+  - The phone rings with AURORA's call screen, and the call opens with what happened.
+  - At most one call per 10 minutes. Alerts together share a call; the rest are notifications.
+  - **While AURORA is closed,** the phone helper keeps checking and starts AURORA to ring you.
+  - **Test call** and **Check now** buttons.
+
 ## 0.60.0: Voice Studio (2026-11-21)
 
 ### Added

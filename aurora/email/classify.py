@@ -58,7 +58,7 @@ def suspicious_signs(email, raw_html: str = "") -> list[str]:
             break
     if re.search(r"\d", sender_domain.split(".")[0] if sender_domain else "") and any(b in sender_domain for b in _BRANDS):
         signs.append("the sender's domain looks like an imitation of a known company")
-    if _PRESSURE.search(f"{email.subject}\n{email.body[:4000]}"):
+    if _PRESSURE.search(f"{email.subject}\n{email.snippet}\n{email.body[:4000]}"):   # snippet: metadata-only reads
         signs.append("it pressures you about an account, payment, prize or code")
     for target, shown in _LINK.findall(raw_html or ""):
         if shown.lower() not in target.lower() and target.lower() not in shown.lower():

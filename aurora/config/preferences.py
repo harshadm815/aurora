@@ -70,6 +70,11 @@ INTERFACE = {
     "email_report_where": (str, "both", lambda v: v in ("pc", "phone", "both")),
     # Which Gmail sign-in end AURORA last warned about ("<end>:soon" / "<end>:ended"), so it warns once.
     "gmail_signin_warned": (str, "", lambda v: len(v) <= 40),
+    # Emergency calls (aurora/alerts): on/off, which sources, and the YouTube view threshold.
+    "alerts_on": (bool, False, lambda v: True),
+    "alerts_email": (bool, True, lambda v: True),
+    "alerts_youtube": (bool, True, lambda v: True),
+    "alerts_views": (int, 10_000, lambda v: 100 <= v <= 1_000_000_000),
     "mobile_home_networks": (list, [], lambda v: len(v) <= 5 and all(isinstance(n, str) and 0 < len(n) <= 64
                                                                     for n in v)),
 }

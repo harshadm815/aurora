@@ -77,6 +77,8 @@ def read_frame(source) -> tuple[bytes, bytes]:
 def greeting_for(reason: str, text: str) -> str:
     if reason == "reminder" and text.strip():
         return f"Hi, it's AURORA with your reminder: {text.strip()}. Anything else?"
+    if reason == "alert" and text.strip():
+        return f"Hi, it's AURORA, calling because something needs your attention. {text.strip()} Anything else?"
     if reason == "pc":
         return "Hi, it's AURORA. You asked me to call. How can I help?"
     if reason == "reconnect":

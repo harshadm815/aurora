@@ -17,6 +17,7 @@ Centre asks the helper to quit when it starts (it needs the same ports), and
 starts it again when it quits.
 """
 
+import copy
 import getpass
 import logging
 import subprocess
@@ -170,6 +171,36 @@ class PhoneHelper:
         subprocess.Popen([program, *arguments], cwd=folder, creationflags=DETACHED if integration.IS_WINDOWS else 0)
         logger.info("Phone helper: AURORA started for the phone")
 
+    def watch_alerts(self, watcher=None, every: float = 60.0, sleep=time.sleep) -> threading.Thread:
+        """While AURORA is closed: check Gmail and YouTube (aurora/alerts). When something should call
+        you, keep it for AURORA and start AURORA, which rings the phone. Runs until the helper quits."""
+        from aurora.alerts.watcher import Watcher, keep_pending
+        watcher = watcher or Watcher(self.preferences)
+
+        def loop():
+            while self.service is not None:
+                before = copy.deepcopy(watcher.state.data)
+                try:
+                    alerts = watcher.check(save=False)
+                    if alerts:
+                        try:
+                            keep_pending(alerts)             # kept first: a quit now can't lose them
+                        except Exception:
+                            watcher.state.data = before      # not kept: forget the marks, find them again
+                            raise
+                    watcher.state.save()
+                    if any(a.call for a in alerts):
+                        logger.info("Phone helper: %d alert(s); starting AURORA to call the phone", len(alerts))
+                        self.start_aurora()
+                        return
+                except Exception as error:                   # keep watching; never log what was found
+                    logger.warning("Phone helper: alert check failed (%s)", type(error).__name__)
+                sleep(every)
+
+        thread = threading.Thread(target=loop, name="aurora-alert-watch", daemon=True)
+        thread.start()
+        return thread
+
     def stop(self) -> None:
         if self.service is not None:
             self.service.stop()
@@ -206,9 +237,13 @@ def main(arguments: list[str] | None = None) -> int:
                 app.quit()
 
     server.newConnection.connect(command)
-    helper = PhoneHelper(preferences.load(), quit=lambda: QCoreApplication.instance().quit())
+    values = preferences.load()
+    preferences.apply(values)                         # e.g. the internet setting, for the alert checks
+    helper = PhoneHelper(values, quit=lambda: QCoreApplication.instance().quit())
     if not helper.start():
         return 1
+    if values.get("alerts_on"):
+        helper.watch_alerts()
     app.aboutToQuit.connect(helper.stop)
     code = app.exec()
     logger.info("Phone helper stopped")

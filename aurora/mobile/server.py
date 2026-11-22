@@ -454,7 +454,7 @@ class Handler(BaseHTTPRequestHandler):
             session = CallSession(self.rfile, self.wfile, server.speech,
                                   chat=lambda text: server.bridge.chat(text, device.name),
                                   pending=server.bridge.pending, may_approve=device.allow_actions,
-                                  reason=str(query.get("reason", ""))[:20], text=str(query.get("text", ""))[:300])
+                                  reason=str(query.get("reason", ""))[:20], text=str(query.get("text", ""))[:600])
             ended = session.run()
             server.store.log(device.name, "call", f"ended: {ended}")
         finally:

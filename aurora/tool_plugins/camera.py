@@ -50,6 +50,11 @@ class CameraTool(BaseTool):
                 return ToolResult(bool(lines), message, lines)
 
             report = self.analyzer.analyse(image, name="camera")
-            return ToolResult(True, report.message(), report)
+            message = report.message()
+            if any(o.label == "person" for o in report.objects):
+                expression = self.analyzer.expressions(image)     # only if Settings → Emotions allows faces
+                if expression:
+                    message += "\n" + expression
+            return ToolResult(True, message, report)
         except VisionUnavailable as error:
             return ToolResult(False, str(error))

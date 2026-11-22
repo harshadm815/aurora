@@ -41,6 +41,8 @@ class MainActivity : Activity(), Live.Listener {
     companion object {
         const val OPEN = "open"                        // "email_report": open it (from its notification)
         private const val PICK_FILE = 7
+        private const val TAKE_PHOTO = 9
+        private const val PICK_PHOTO = 10
         private const val MIC_FOR_CALL = 4
         private const val SCREENING = 5
         private const val HEALTH_STEPS = 6
@@ -490,6 +492,7 @@ class MainActivity : Activity(), Live.Listener {
             kit.weight(quickTile("\u2709\uFE0E", "Message") { tab = "chat"; show() }),
             kit.weight(quickTile("⇪", "Send file") { pickFile() }),
             kit.weight(quickTile("◈", "Memory") { tab = "memory"; show() }),
+            kit.weight(quickTile("◉", "Look") { startLook() }),
             gap = 10,
         )
         return kit.page(
@@ -654,7 +657,8 @@ class MainActivity : Activity(), Live.Listener {
         send = kit.round("➤", "Send", 48, p.accent, p.onAccent) { sendNow() }
         input.setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_SEND) { sendNow(); true } else false }
         val attach = kit.round("＋", "Attach a file (it's saved on the PC)", 48) { pickFile() }
-        val bar = kit.row(attach, kit.weight(input), send, gap = 8).apply {
+        val look = kit.round("◉", "Look: read text and see what's in a photo", 48) { startLook() }
+        val bar = kit.row(attach, look, kit.weight(input), send, gap = 8).apply {
             setPadding(kit.px(10), kit.px(8), kit.px(10), kit.px(10))
         }
         val tools = kit.row(
@@ -837,8 +841,87 @@ class MainActivity : Activity(), Live.Listener {
         startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), PICK_FILE)
     }
 
+    // ------------------------------------------------------------------ Look (Vision.kt)
+
+    private fun startLook() {
+        AlertDialog.Builder(this)
+            .setTitle("Look")
+            .setItems(arrayOf("Take a photo", "Choose a photo")) { _, which ->
+                try {
+                    if (which == 0) {
+                        val target = Uri.parse("content://app.aurora.companion.look/photo.jpg")
+                        startActivityForResult(Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                            .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, target)
+                            .addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                            TAKE_PHOTO)
+                    } else {
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("image/*"), PICK_PHOTO)
+                    }
+                } catch (error: Exception) {
+                    Toast.makeText(this, "No camera app was found.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .show()
+    }
+
+    private fun look(open: () -> java.io.InputStream) {
+        val waiting = AlertDialog.Builder(this).setTitle("Look").setMessage("Reading the photo…").setCancelable(false).show()
+        background {
+            val outcome: Any = try {
+                Vision.look(this, Vision.prepare(open))
+            } catch (error: Exception) {
+                error.message ?: "The photo couldn't be read."
+            }
+            ui {
+                if (waiting.isShowing) waiting.dismiss()
+                if (outcome is Vision.Result) showLook(outcome)
+                else AlertDialog.Builder(this).setTitle("Look").setMessage(outcome.toString()).setPositiveButton("OK", null).show()
+            }
+        }
+    }
+
+    private fun showLook(result: Vision.Result) {
+        val text = result.text.joinToString("\n")
+        val body = buildString {
+            if (result.description.isNotBlank()) append(result.description.trim()).append("\n\n")
+            if (result.expression.isNotBlank()) append(result.expression).append("\n\n")
+            append(if (text.isBlank()) "No readable text." else "Text:\n$text")
+            if (result.offline) append("\n\n· read on your phone (offline): text only")
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Look")
+            .setView(ScrollView(this).apply {
+                setPadding(kit.px(20), kit.px(8), kit.px(20), kit.px(8))
+                addView(kit.text(body, Ui.SMALL, p.text).apply { setTextIsSelectable(true) })
+            })
+            .setPositiveButton("Close", null)
+        if (text.isNotBlank()) {
+            dialog.setNeutralButton("Copy text") { _, _ ->
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Text from a photo", text))
+                Toast.makeText(this, "Copied.", Toast.LENGTH_SHORT).show()
+            }
+            dialog.setNegativeButton("Ask AURORA") { _, _ ->
+                tab = "chat"; show()
+                chatInput?.setText("About this text from a photo:\n$text\n\n")
+                chatInput?.setSelection(chatInput?.text?.length ?: 0)
+            }
+        }
+        dialog.show()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == TAKE_PHOTO) {
+            val file = Vision.photoFile(this)
+            if (resultCode == RESULT_OK && file.length() > 0) look { file.inputStream() }
+            return
+        }
+        if (requestCode == PICK_PHOTO) {
+            val uri = data?.data?.takeIf { resultCode == RESULT_OK && it.scheme == "content" } ?: return
+            look { contentResolver.openInputStream(uri) ?: throw IOException("The phone couldn't read that photo.") }
+            return
+        }
         if (requestCode == PICK_FAMILY) {
             val person = data?.data?.takeIf { resultCode == RESULT_OK }?.let { Screening.picked(this, it) } ?: return
             Screening.addFamily(this, person)

@@ -177,6 +177,25 @@ class VisionAnalyzer:
         return SceneReport(loaded.name, image.shape[1], image.shape[0], objects, quality(image),
                            colours(image), text, loaded.rotated, loaded.scaled)
 
+    def expressions(self, picture) -> str:
+        """The facial expression in a picture you chose to show (aurora/emotions/face.py), as one gentle
+        sentence, or "" (no face, switched off in Settings, or the models aren't there). Also kept for the
+        next answer's tone (memory only)."""
+        from aurora import emotions
+        from aurora.emotions import face
+        if not settings.EMOTIONS_FACE or not face.available():
+            return ""
+        image = picture.image if isinstance(picture, LoadedImage) else picture
+        try:
+            if getattr(self, "_faces", None) is None:
+                self._faces = face.FaceReader()
+            sentence = face.describe(self._faces.read(image))
+        except Exception as error:
+            logger.warning("Expression reading failed (%s)", type(error).__name__)
+            return ""
+        emotions.note("face", sentence)
+        return sentence
+
     def objects(self, image) -> tuple[str, list[ObjectEvidence]]:
         report = self.analyse(image)
         return report.description(), report.objects

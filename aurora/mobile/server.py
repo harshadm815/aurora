@@ -70,6 +70,7 @@ logger = logging.getLogger(__name__)
 
 MAX_BODY = 64 * 1024
 MAX_VOICE_BODY = 2 * 1024 * 1024          # a minute of 16 kHz speech
+MAX_PHOTO_BODY = 3 * 1024 * 1024          # a photo from the phone (it sends at most 1600 px JPEG)
 SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -213,8 +214,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, CLOSED_MESSAGE)
                 self._file(method, device, self._query(full))
                 return
-            raw = (self._raw_body(MAX_VOICE_BODY if path == "/api/voice" else MAX_BODY)
-                   if method == "POST" else b"")
+            limit = {"/api/voice": MAX_VOICE_BODY, "/api/vision": MAX_PHOTO_BODY}.get(path, MAX_BODY)
+            raw = self._raw_body(limit) if method == "POST" else b""
             if (method, path) == ("POST", "/api/pair"):
                 if closed:
                     raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "Open AURORA on the PC to pair a phone.")
@@ -261,6 +262,13 @@ class Handler(BaseHTTPRequestHandler):
                         return
                 except SpeechError as error:
                     raise ApiError(HTTPStatus.UNPROCESSABLE_ENTITY, str(error))
+            elif (method, path) == ("POST", "/api/vision"):
+                try:                                       # a photo you took: objects, text, an expression
+                    result = bridge.vision(raw)
+                except ValueError as error:
+                    raise ApiError(HTTPStatus.UNPROCESSABLE_ENTITY, str(error))
+                except RuntimeError as error:
+                    raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(error))
             elif (method, path) == ("GET", "/api/status"):
                 result = {**bridge.status(),
                           "permissions": {"memories": device.allow_memories, "actions": device.allow_actions,

@@ -1604,3 +1604,57 @@ def test_the_email_report_reaches_only_a_phone_allowed_to_see_it(editing, phone)
     status, data, _ = call(editing, "GET", "/api/email/report", token=token, phone=phone)
     assert status == 200 and data["report"]["headline"] == "3 new, 1 important."
     assert call(editing, "GET", "/api/status", token=token, phone=phone)[1]["permissions"]["email"] is True
+
+
+# --- Look: photos from the phone (POST /api/vision) ------------------------------------------------
+
+def test_a_photo_from_the_phone_is_read_on_the_pc(editing, phone):
+    seen = []
+    editing.fake.vision = lambda photo: seen.append(len(photo)) or {"description": "I can see a cup.",
+                                                                      "text": ["MILK"], "expression": ""}
+    token = _paired(editing, phone)
+    photo = b"\xff\xd8" + b"x" * 200_000                          # bigger than an ordinary request may be
+    status, data, _ = call(editing, "POST", "/api/vision", raw=photo, token=token, phone=phone)
+    assert status == 200 and data["text"] == ["MILK"] and seen == [len(photo)]
+    status, _, _ = call(editing, "POST", "/api/vision", raw=photo, phone=phone)      # not paired
+    assert status in (401, 403)
+
+
+def test_a_photo_that_is_too_big_or_not_a_picture_is_refused(editing, phone):
+    def vision(photo):
+        raise ValueError("That isn't a picture AURORA can open (JPEG or PNG).")
+    editing.fake.vision = vision
+    token = _paired(editing, phone)
+    status, data, _ = call(editing, "POST", "/api/vision", raw=b"not a picture", token=token, phone=phone)
+    assert status == 422 and "picture" in data["error"]
+    from aurora.mobile.server import MAX_PHOTO_BODY
+    status, _, _ = call(editing, "POST", "/api/vision", raw=b"x" * (MAX_PHOTO_BODY + 1), token=token, phone=phone)
+    assert status == 413
+
+
+def test_the_bridge_reads_a_real_jpeg_without_keeping_it(monkeypatch):
+    import cv2
+    import numpy as np
+    from aurora.interface.mobile_bridge import MobileBridge
+
+    class FakeReport:
+        objects, text = [], [type("T", (), {"text": "HELLO"})()]
+
+        def message(self):
+            return "Nothing in particular."
+
+    class FakeAnalyzer:
+        def analyse(self, image, read_text=False, name=""):
+            assert image.shape == (40, 60, 3) and read_text
+            return FakeReport()
+
+        def expressions(self, image):
+            raise AssertionError("no person in the picture: faces aren't read")
+
+    bridge = MobileBridge.__new__(MobileBridge)
+    bridge._vision = FakeAnalyzer()
+    ok, jpeg = cv2.imencode(".jpg", np.zeros((40, 60, 3), np.uint8))
+    result = bridge.vision(jpeg.tobytes())
+    assert result == {"description": "Nothing in particular.", "text": ["HELLO"], "expression": ""}
+    with pytest.raises(ValueError):
+        bridge.vision(b"not a picture")

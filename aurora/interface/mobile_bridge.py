@@ -155,6 +155,25 @@ class MobileBridge:
             return None
         return {"day": report.day, "made": report.made, "headline": report.headline(), "text": report.text()}
 
+    def vision(self, photo: bytes) -> dict:
+        """A photo from the phone: what's in it, any text (untrusted: cleaned, shown as data) and, if Settings →
+        Emotions allows faces, the expression. The photo is only looked at, never kept."""
+        import cv2
+        import numpy as np
+        if not photo:
+            raise ValueError("No photo arrived.")
+        image = cv2.imdecode(np.frombuffer(photo, np.uint8), cv2.IMREAD_COLOR)
+        if image is None:
+            raise ValueError("That isn't a picture AURORA can open (JPEG or PNG).")
+        analyzer = getattr(self, "_vision", None)
+        if analyzer is None:
+            from aurora.vision.analyzer import VisionAnalyzer
+            analyzer = self._vision = VisionAnalyzer()
+        report = analyzer.analyse(image, read_text=True, name="phone photo")
+        lines = [t.text for t in (report.text or [])]
+        expression = analyzer.expressions(image) if any(o.label == "person" for o in report.objects) else ""
+        return {"description": report.message(), "text": lines, "expression": expression}
+
     def health_days(self, days: list, device: str) -> int:
         """Steps, sleep and screen time the phone shared (checked and stored encrypted). Returns how many days."""
         from aurora.sensors.phone_activity import PhoneActivity

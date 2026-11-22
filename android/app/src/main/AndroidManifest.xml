@@ -132,6 +132,13 @@
             android:name=".HealthSample"
             android:exported="false" />
 
+        <!-- Look: the one file the camera app may save a photo into (only for that request). -->
+        <provider
+            android:name=".PhotoProvider"
+            android:authorities="app.aurora.companion.look"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <receiver
             android:name=".BootReceiver"
             android:exported="true">

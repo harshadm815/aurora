@@ -503,6 +503,13 @@ class AuroraEngine:
         extra = []
         if context is not None:
             extra.append(context)
+        try:                                       # how the user seems (aurora/emotions): tone only, never stored
+            from aurora import emotions
+            feeling = emotions.hint(message)
+            if feeling is not None:
+                extra.append(feeling)
+        except Exception:
+            logger.warning("Emotion hint failed")
         if tool_results:
             extra.append({
                 "role": "system",

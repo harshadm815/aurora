@@ -127,6 +127,14 @@ class MemoryView(BaseView):
         self.summary = label("", "Faint")
         self.body.addWidget(self.summary)
 
+        # Your secure memory: only you change it, with your PIN; AURORA only reads it.
+        from aurora.interface.vault_panel import VaultPanel
+        self.vault_panel = VaultPanel(self)
+        self.body.addWidget(self.vault_panel)
+
+    def on_hidden(self):
+        self.vault_panel.lock()                   # leaving the page locks the secure memory
+
     # --- Loading ------------------------------------------------------------------
 
     @property

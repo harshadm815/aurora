@@ -251,6 +251,7 @@ class SettingsView(BaseView):
         self.body.addWidget(gmail)
         self._refresh_gmail()
         self._build_alerts(values)
+        self._build_emotions(values)
 
         network = Panel("Internet and network")
         form = QFormLayout()
@@ -500,6 +501,31 @@ class SettingsView(BaseView):
     def _gmail_auth(self):
         from aurora.tool_plugins.gmail import service
         return service()[0]
+
+    # --- Emotions ---------------------------------------------------------------------------
+
+    def _build_emotions(self, values: dict):
+        panel = Panel("Emotions: how you seem to feel shapes AURORA's tone")
+        self.emotions = {}
+        for key, text, tip in (
+                ("emotions_words", "From what I write or say (Chat and calls)",
+                 "A careful word list (English and common Hinglish): \"exhausted\", \"so happy\", \"not okay\"."),
+                ("emotions_voice", "From my voice on calls",
+                 "Loudness, pitch and pace compared with earlier in the same call. It can tell \"tense or excited\" "
+                 "from \"quieter and slower\", not the feeling itself."),
+                ("emotions_face", "From my face, in pictures I show AURORA",
+                 "Only when you use the camera or send a photo. Read on this PC (YuNet and FER+ models); expressions "
+                 "aren't always feelings.")):
+            box = QCheckBox(text)
+            box.setToolTip(tip)
+            box.setChecked(bool(values.get(key, True)))
+            box.toggled.connect(lambda on, k=key: self.backend.save_preferences({k: on}))
+            panel.add(box)
+            self.emotions[key] = box
+        panel.add(label("Only AURORA's tone changes (gentler, shorter, warmer). Nothing about your feelings is stored, "
+                        "logged or sent anywhere, and AURORA doesn't mention it unless you ask how it knows.",
+                        "Faint", wrap=True))
+        self.body.addWidget(panel)
 
     # --- Emergency calls ----------------------------------------------------------------
 

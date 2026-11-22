@@ -100,6 +100,8 @@ class Aurora private constructor(context: Context) {
 
     /** What was said in [wav] (16-bit mono), recognised on the PC. */
     fun hear(wav: ByteArray): Reply = call("POST", "/api/voice", wav, 60_000, "audio/wav")
+    /** A photo for AURORA on the PC to read (objects, text, an expression). */
+    fun look(jpeg: ByteArray): Reply = call("POST", "/api/vision", jpeg, 120_000, "image/jpeg")
 
     /** [text] in AURORA's voice (a WAV made on the PC), or null if the PC can't speak now. */
     fun say(text: String): ByteArray? = try {

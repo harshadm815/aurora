@@ -331,6 +331,14 @@ EMAIL_AUDIT_FILE = DATA_DIR / "email_audit.jsonl"
 EMAIL_REPORT_FILE = DATA_DIR / "email_report.bin"
 # Steps, sleep and screen time the phone shares (encrypted; aurora/sensors/phone_activity.py).
 PHONE_ACTIVITY_FILE = DATA_DIR / "phone_activity.bin"
+# Understanding how you feel (aurora/emotions; Settings → Emotions). Only AURORA's tone changes; nothing
+# about your feelings is stored or logged.
+EMOTIONS_WORDS = True       # from your words in Chat and calls
+EMOTIONS_VOICE = True       # from your voice on calls (compared with earlier in the same call)
+EMOTIONS_FACE = True        # from your face, in pictures you show AURORA
+VISION_MODELS_DIR = PROJECT_ROOT / "Models" / "vision"
+# Your secure memory (aurora/memory/vault.py): encrypted; only you change it, with your PIN.
+VAULT_FILE = DATA_DIR / "secure_memory.bin"
 # Emergency calls (aurora/alerts): the YouTube API key and channel (encrypted), what has already
 # called you (ids only), and alerts the closed-app helper found for AURORA to ring (encrypted).
 YOUTUBE_FILE = DATA_DIR / "youtube.bin"

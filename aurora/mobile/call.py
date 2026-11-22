@@ -233,6 +233,7 @@ class CallSession:
         pending, self.carry = self.carry, []
         last_audio = self.clock()
         shown = ""
+        spoken: list[bytes] = []                      # this utterance only, for the voice's tone; then dropped
         while True:
             chunk = pending.pop(0) if pending else self._next_audio()
             if chunk:
@@ -242,19 +243,35 @@ class CallSession:
             else:
                 continue
             detector.feed(chunk)
+            if detector.started:
+                spoken.append(chunk)
             if recogniser.AcceptWaveform(chunk):
                 text = json.loads(recogniser.Result()).get("text", "").strip()
                 if text and detector.started:
-                    return self._clean(text)
+                    return self._heard(self._clean(text), spoken)
             elif detector.started:
                 partial = json.loads(recogniser.PartialResult()).get("partial", "").strip()
                 if partial and partial != shown:
                     shown = partial
                     self.send(partial=partial)
             if detector.ended:
-                return self._clean(json.loads(recogniser.FinalResult()).get("text", "").strip())
+                return self._heard(self._clean(json.loads(recogniser.FinalResult()).get("text", "").strip()), spoken)
             if detector.gave_up:
                 return None
+
+    def _heard(self, text: str, spoken: list[bytes]) -> str:
+        """How you sounded, compared with earlier in this call (aurora/emotions/voice.py), for the next answer."""
+        try:
+            from aurora import emotions
+            from aurora.config import settings
+            from aurora.emotions.voice import CallTone, measure
+            if settings.EMOTIONS_VOICE and text:
+                if getattr(self, "tone", None) is None:
+                    self.tone = CallTone()
+                emotions.note("voice", self.tone.hear(measure(b"".join(spoken), len(text.split()), RATE)))
+        except Exception:
+            logger.warning("Mobile: voice tone failed")
+        return text
 
     @staticmethod
     def _clean(text: str) -> str:

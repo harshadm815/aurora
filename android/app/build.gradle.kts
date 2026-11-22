@@ -20,8 +20,8 @@ android {
         // 26: Android 8, the first with self-managed calls (ConnectionService) for the Calling Agent.
         minSdk = 26
         targetSdk = 34
-        versionCode = 15
-        versionName = "0.14.0"
+        versionCode = 16
+        versionName = "0.15.0"
         ndk { abiFilters += "arm64-v8a" }                  // the phone's processor; keeps the app small
         if (llamaDir != null) {
             externalNativeBuild {
@@ -64,5 +64,8 @@ dependencies {
     // Offline calls (plan C): Vosk speech recognition on the phone (Apache 2.0) and JNA, which it uses.
     implementation("com.alphacephei:vosk-android:0.3.75@aar")
     implementation("net.java.dev.jna:jna:5.18.1@aar")
+    // Look, offline: Google's on-device text reader (Latin and Devanagari), bundled in the app (no download at use)
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
     testImplementation("junit:junit:4.13.2")
 }

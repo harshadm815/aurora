@@ -55,6 +55,9 @@ def isolated_database(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "GMAIL_TOKEN_FILE", tmp_path / "gmail_signin.bin")
     monkeypatch.setattr(settings, "EMAIL_REPORT_FILE", tmp_path / "email_report.bin")
     monkeypatch.setattr(settings, "PHONE_ACTIVITY_FILE", tmp_path / "phone_activity.bin")
+    monkeypatch.setattr(settings, "VAULT_FILE", tmp_path / "secure_memory.bin")
+    # Face expression models: never the real ones (tests use a fake reader).
+    monkeypatch.setattr(settings, "VISION_MODELS_DIR", tmp_path / "Models" / "vision")
     monkeypatch.setattr(settings, "EMAIL_AUDIT_FILE", tmp_path / "email_audit.jsonl")
     monkeypatch.setattr(settings, "GMAIL_SIGNATURE", "")
     # Emergency calls: never the real YouTube key, alert history or waiting alerts.

@@ -44,6 +44,10 @@ BACKEND = {
     "local_network_access": ("LOCAL_NETWORK_ACCESS", bool, lambda v: True),
     # AURORA Browser history on/off.
     "browser_history": ("BROWSER_HISTORY", bool, lambda v: True),
+    # Understanding how you feel (aurora/emotions).
+    "emotions_words": ("EMOTIONS_WORDS", bool, lambda v: True),
+    "emotions_voice": ("EMOTIONS_VOICE", bool, lambda v: True),
+    "emotions_face": ("EMOTIONS_FACE", bool, lambda v: True),
 }
 
 # Preferences used only by the interface: key -> (type, default, check)

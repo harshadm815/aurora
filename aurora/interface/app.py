@@ -136,6 +136,21 @@ def run(argv: list[str] | None = None) -> int:
         phone_launcher.stop_helper()
     except Exception:
         logger.warning("Couldn't ask the phone helper to stop")
+    if getattr(sys, "frozen", False):
+        # Start-with-Windows entries point at the AURORA that's running now: after a rebuild into another folder
+        # they'd otherwise keep starting an old version (and its old helpers).
+        try:
+            from aurora.config import preferences as startup_preferences
+            from aurora.interface.windows import integration as startup_integration
+            from aurora.wake import launcher as wake_launcher
+            if startup_preferences.load().get("mobile_launcher"):
+                phone_launcher.set_helper_startup(True)
+            if wake_launcher.helper_startup_enabled():
+                wake_launcher.set_helper_startup(True)
+            if startup_integration.startup_enabled():
+                startup_integration.set_startup(True)
+        except Exception:
+            logger.warning("Couldn't refresh the start-with-Windows entries")
 
     from aurora.interface.backend import Backend
     from aurora.interface.main_window import MainWindow

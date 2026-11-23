@@ -50,7 +50,8 @@ PROTECTED = (
     # This feature
     "aurora/develop/**", "aurora/interface/develop_view.py", "aurora/tool_plugins/develop.py",
     # Your secure memory: only you change it (AURORA reads it); its code and page are off limits too
-    "aurora/memory/vault.py", "aurora/memory/auto.py", "aurora/interface/vault_panel.py", "Tests/test_vault.py",
+    "aurora/memory/vault.py", "aurora/memory/auto.py", "aurora/interface/vault_panel.py",
+    "aurora/interface/memory_view.py", "Tests/test_vault.py",
     # The tests guarding the protected areas
     "Tests/test_develop.py", "Tests/test_alerts.py", "Tests/test_gmail.py", "Tests/test_mobile.py",
     "Tests/test_phone*.py", "Tests/test_permissions*.py", "Tests/test_network*.py", "Tests/test_gate*.py",
@@ -62,6 +63,7 @@ PROTECTED = (
     "Tests/test_news*.py", "Tests/test_interface*.py", "Tests/test_command_centre*.py",
     # Docs that describe protected features' safety
     "Docs/ALERTS.md", "Docs/GMAIL_SETUP.md", "Docs/SELF_DEVELOPMENT.md", "Docs/SECURITY*.md",
+    "Docs/SECURE_MEMORY*.md",
 )
 
 # File names protected wherever they are: test and tool configuration, and files Python or git load

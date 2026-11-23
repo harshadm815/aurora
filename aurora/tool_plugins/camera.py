@@ -6,6 +6,7 @@ picture is analysed in memory and never saved. People are only counted
 ("a person on the left"); nobody is identified.
 """
 
+import re
 import logging
 from collections.abc import Callable
 
@@ -42,7 +43,7 @@ class CameraTool(BaseTool):
         finally:
             self._say("📷  Camera off.")
 
-    def execute(self, action: str = "look", **_) -> ToolResult:
+    def execute(self, action: str = "look", request: str = "", **_) -> ToolResult:
         try:
             image = self._picture()
             if action == "read":
@@ -51,7 +52,9 @@ class CameraTool(BaseTool):
 
             report = self.analyzer.analyse(image, name="camera")
             message = report.message()
-            if any(o.label == "person" for o in report.objects):
+            about_me = re.search(r"\b(how do i look|my (face|mood|expression)|do i look|am i (smiling|happy|sad|ok))\b",
+                                 request or "", re.I)
+            if about_me and any(o.label == "person" for o in report.objects):
                 expression = self.analyzer.expressions(image)     # only if Settings → Emotions allows faces
                 if expression:
                     message += "\n" + expression

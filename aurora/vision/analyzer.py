@@ -178,9 +178,10 @@ class VisionAnalyzer:
                            colours(image), text, loaded.rotated, loaded.scaled)
 
     def expressions(self, picture) -> str:
-        """The facial expression in a picture you chose to show (aurora/emotions/face.py), as one gentle
-        sentence, or "" (no face, switched off in Settings, or the models aren't there). Also kept for the
-        next answer's tone (memory only)."""
+        """Your facial expression in a picture of you (aurora/emotions/face.py), as one gentle sentence, or ""
+        (no face, more than one face, switched off in Settings, or the models aren't there). Only ever called
+        for pictures that are of you; with more than one face nobody's expression is read. Also kept briefly
+        for the next answer's tone (memory only)."""
         from aurora import emotions
         from aurora.emotions import face
         if not settings.EMOTIONS_FACE or not face.available():
@@ -189,10 +190,13 @@ class VisionAnalyzer:
         try:
             if getattr(self, "_faces", None) is None:
                 self._faces = face.FaceReader()
-            sentence = face.describe(self._faces.read(image))
+            found = self._faces.read(image)
         except Exception as error:
             logger.warning("Expression reading failed (%s)", type(error).__name__)
             return ""
+        if len(found) != 1:
+            return ""                                  # several people: not yours to read, and not "you"
+        sentence = face.describe(found)
         emotions.note("face", sentence)
         return sentence
 

@@ -120,3 +120,66 @@ def test_the_memory_page_panel_starts_locked(qapp):
 def qapp():
     from PySide6.QtWidgets import QApplication
     return QApplication.instance() or QApplication([])
+
+
+# --- Found in review (2026-11-23) ---------------------------------------------------------------
+
+def test_showing_the_entries_doesnt_keep_it_unlocked():
+    clock = Clock()
+    session = Vault(clock=clock).set_pin("4821")
+    for _ in range(100):                                          # the panel refreshing every 10 s
+        clock.now += 10
+        if session.open:
+            session.entries()
+    assert not session.open                                       # locked after 5 minutes without use
+    with pytest.raises(VaultError, match="Locked"):
+        session.add("x")
+
+
+def test_your_actions_do_keep_it_open():
+    clock = Clock()
+    session = Vault(clock=clock).set_pin("4821")
+    for _ in range(10):
+        clock.now += vault_module.SESSION_SECONDS - 10
+        session.add("note")
+    assert session.open
+
+
+def test_an_unreadable_file_is_never_treated_as_empty():
+    from aurora.config import settings
+    Vault().set_pin("4821").add("precious")
+    settings.VAULT_FILE.write_bytes(b"not decryptable")           # damaged, or Windows can't decrypt it
+    with pytest.raises(VaultError, match="couldn't be read"):
+        Vault().set_pin("1111")                                   # no "fresh start" over your data
+    assert settings.VAULT_FILE.read_bytes() == b"not decryptable"
+    assert VaultReader().context_lines() == []                    # AURORA sees nothing, and saves nothing
+
+
+def test_a_session_can_only_come_from_the_pin():
+    from aurora.memory.vault import VaultSession, _Data
+    with pytest.raises(VaultError, match="PIN"):
+        VaultSession(_Data())
+
+
+def test_aurora_stops_seeing_a_deleted_entry_at_once():
+    session = Vault().set_pin("4821")
+    entry = session.add("old secret")
+    reader = VaultReader()
+    assert reader.context_lines() == ["old secret"]
+    session.delete(entry.id)
+    assert reader.context_lines() == []
+    session.add("new")
+    Vault().erase()
+    assert reader.context_lines() == []
+
+
+def test_the_secure_memory_reaches_answers_even_with_learning_off(memory, fake_provider):
+    from aurora.brain.brain import Brain
+    from aurora.kernel.engine import AuroraEngine
+    Vault().set_pin("4821").add("I'm allergic to penicillin")
+    engine = AuroraEngine(Brain(fake_provider), memory=memory)
+    engine.start()
+    engine.permissions.revoke("AutoMemory", "memory.write")               # you switched learning off
+    assert not engine.auto_memory_enabled
+    engine.process_message("what medicine is safe for a sore throat?")
+    assert "penicillin" in str(fake_provider.calls[-1])

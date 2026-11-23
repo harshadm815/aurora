@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.63.0 and phone app 0.15.0: Secure memory, emotions, Look (2026-11-23)
+
+### Added
+- **Secure memory** (Memory page, 🔒):
+  - only you add, change or delete, with your PIN;
+  - AURORA reads it, never changes it;
+  - encrypted, and locks after 5 minutes without use.
+- **Emotions** (Settings → Emotions): from your words, your voice on calls, and your face in pictures
+  of you. Only AURORA's tone changes; nothing about feelings is stored or logged.
+- **Look on the phone:** a photo or selfie is read by AURORA on the PC (objects, text, your expression
+  for a selfie), or offline on the phone with ML Kit (text). The photo's text is quoted as data when
+  you ask AURORA about it.
+- "How do I look?" in Chat uses the PC camera and reads one face.
+- See `Docs/SECURE_MEMORY_EMOTIONS_LOOK.md`. Reviewed independently; 12 findings fixed or stated as
+  limits.
+
 ## 0.62.0: Self-development (2026-11-22)
 
 ### Added

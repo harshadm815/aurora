@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "AURORA"
-VERSION = "0.62.0"
+VERSION = "0.63.0"
 
 USER_NAME = "Harry"
 

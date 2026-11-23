@@ -197,6 +197,11 @@ class CallSession:
         finally:
             self.speech.in_call(False)
             self.hung_up.set()
+            try:                                      # the call's voice tone ends with the call
+                from aurora import emotions
+                emotions.note("voice", "")
+            except Exception:
+                pass
             try:
                 self.send(end=self.ended or "ended")
             except OSError:

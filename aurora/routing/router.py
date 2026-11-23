@@ -797,8 +797,21 @@ _READ_TEXT = re.compile(
 )
 
 
+# "How do I look?": the camera, and (if Settings → Emotions allows faces) your expression, for one face only.
+_LOOK_AT_ME = re.compile(
+    r"^(?:how\s+do\s+i\s+look|do\s+i\s+look\s+\w+|am\s+i\s+smiling|what(?:'s|\s+is)\s+my\s+(?:mood|expression)|"
+    r"read\s+my\s+(?:face|expression|mood)|how\s+does\s+my\s+face\s+look)$",
+    re.I,
+)
+
+
 def vision_rule(original: str, body: str) -> RouteDecision | None:
     text = _clean(body)
+    if _LOOK_AT_ME.match(text):
+        return RouteDecision(
+            Intent.VISION, 0.95, targets.CAMERA, {"action": "look", "request": text},
+            "The user asks how they look (the camera, and their expression if allowed).",
+        )
     if _LOOK.match(text):
         return RouteDecision(
             Intent.VISION, 0.95, targets.CAMERA, {"action": "look"},

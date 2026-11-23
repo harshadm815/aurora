@@ -155,23 +155,25 @@ class MobileBridge:
             return None
         return {"day": report.day, "made": report.made, "headline": report.headline(), "text": report.text()}
 
-    def vision(self, photo: bytes) -> dict:
-        """A photo from the phone: what's in it, any text (untrusted: cleaned, shown as data) and, if Settings →
-        Emotions allows faces, the expression. The photo is only looked at, never kept."""
-        import cv2
-        import numpy as np
+    def vision(self, photo: bytes, selfie: bool = False) -> dict:
+        """A photo from the phone: what's in it and any text (untrusted: cleaned, shown as data). Only for a selfie
+        (you said it's you) and if Settings → Emotions allows faces, your expression. Decoded with AURORA's safe
+        decoder (size limits, transparency on white). The photo is only looked at, never kept."""
         if not photo:
             raise ValueError("No photo arrived.")
-        image = cv2.imdecode(np.frombuffer(photo, np.uint8), cv2.IMREAD_COLOR)
-        if image is None:
-            raise ValueError("That isn't a picture AURORA can open (JPEG or PNG).")
+        from aurora.vision.image_input import ImageError, decode_image
+        try:
+            loaded = decode_image(photo, "phone photo")
+        except ImageError as error:
+            raise ValueError(str(error))
         analyzer = getattr(self, "_vision", None)
         if analyzer is None:
             from aurora.vision.analyzer import VisionAnalyzer
             analyzer = self._vision = VisionAnalyzer()
-        report = analyzer.analyse(image, read_text=True, name="phone photo")
+        report = analyzer.analyse(loaded, read_text=True, name="phone photo")
         lines = [t.text for t in (report.text or [])]
-        expression = analyzer.expressions(image) if any(o.label == "person" for o in report.objects) else ""
+        expression = (analyzer.expressions(loaded)
+                      if selfie and any(o.label == "person" for o in report.objects) else "")
         return {"description": report.message(), "text": lines, "expression": expression}
 
     def health_days(self, days: list, device: str) -> int:

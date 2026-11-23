@@ -59,27 +59,38 @@ object Vision {
             val matrix = Matrix().apply { postScale(scale, scale); postRotate(degrees) }
             bitmap = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         }
+        if (bitmap.hasAlpha()) {                 // transparent (PNG): on white, so dark text stays readable
+            val flat = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+            android.graphics.Canvas(flat).apply { drawColor(android.graphics.Color.WHITE); drawBitmap(bitmap, 0f, 0f, null) }
+            bitmap = flat
+        }
         return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, 88, it) }.toByteArray()
     }
 
-    /** On the PC if it's reachable, otherwise offline on the phone (text only). Blocking: not on the screen's thread. */
-    fun look(context: Context, jpeg: ByteArray): Result {
+    /** On the PC if it can, otherwise offline on the phone (text only). [selfie]: you said it's you, so (if the
+     *  PC's Settings allow) your expression is read. Blocking: not on the screen's thread. */
+    fun look(context: Context, jpeg: ByteArray, selfie: Boolean = false): Result {
         val aurora = Aurora.get(context)
+        var why = ""
         try {
-            val reply = aurora.look(jpeg)
-            if (reply.ok) {
-                val lines = reply.json.optJSONArray("text")
-                return Result(reply.json.optString("description"),
-                    (0 until (lines?.length() ?: 0)).map { lines!!.getString(it) },
-                    reply.json.optString("expression"), offline = false)
+            if (aurora.paired) {
+                val reply = aurora.look(jpeg, selfie)
+                if (reply.ok) {
+                    val lines = reply.json.optJSONArray("text")
+                    return Result(reply.json.optString("description"),
+                        (0 until (lines?.length() ?: 0)).map { lines!!.getString(it) },
+                        reply.json.optString("expression"), offline = false)
+                }
+                if (reply.status == 422) throw IOException(reply.error)     // not a picture: the phone can't help
+                why = "the PC couldn't look at it (${reply.error.take(80)})"
             }
-            if (reply.status != 503 && reply.status != 404) throw IOException(reply.error)
-        } catch (error: NotConnected) {
-            // no PC: read it here
         } catch (error: IOException) {
-            if (error.message?.contains("Can't reach") != true) throw error
+            if (error.message?.contains("picture") == true) throw error
+            why = if (error is NotConnected) "" else "the PC couldn't be reached"
+        } catch (error: Exception) {
+            why = "the PC couldn't look at it"
         }
-        return Result("", readHere(jpeg), "", offline = true)
+        return Result(why, readHere(jpeg), "", offline = true)
     }
 
     /** ML Kit, offline: Latin and Devanagari text, best result first. */

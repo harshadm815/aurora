@@ -124,3 +124,52 @@ def test_a_seen_expression_reaches_the_next_answer(monkeypatch):
     assert "happy" in emotions.recent("face")
     monkeypatch.setattr(settings, "EMOTIONS_FACE", False)
     assert analyzer.expressions(np.zeros((10, 10, 3), np.uint8)) == ""
+
+
+# --- Found in review (2026-11-23) ---------------------------------------------------------------
+
+def test_with_several_faces_nobody_s_expression_is_read(monkeypatch):
+    from aurora.vision.analyzer import VisionAnalyzer
+    monkeypatch.setattr(face, "available", lambda: True)
+    emotions.note("face", "")
+
+    class TwoFaces:
+        def read(self, image):
+            return [face.Expression("happy", 0.9, (0, 0, 9, 9)), face.Expression("sad", 0.9, (20, 0, 9, 9))]
+
+    analyzer = VisionAnalyzer.__new__(VisionAnalyzer)
+    analyzer._faces = TwoFaces()
+    assert analyzer.expressions(np.zeros((10, 10, 3), np.uint8)) == "" and emotions.recent("face") == ""
+
+
+def test_the_camera_reads_your_expression_only_when_you_ask_about_yourself(monkeypatch):
+    from aurora.tool_plugins.camera import CameraTool
+    asked = []
+
+    class Report:
+        objects = [type("O", (), {"label": "person"})()]
+
+        def message(self):
+            return "I can see a person."
+
+    class Analyzer:
+        def analyse(self, image, name=""):
+            return Report()
+
+        def expressions(self, image):
+            asked.append(True)
+            return "You look happy (fairly sure; expressions aren't always feelings)."
+
+    tool = CameraTool.__new__(CameraTool)
+    tool.analyzer = Analyzer()
+    tool._picture = lambda: np.zeros((10, 10, 3), np.uint8)
+    assert "happy" not in tool.execute(action="look").message and asked == []
+    assert "happy" in tool.execute(action="look", request="how do I look").message
+
+
+def test_a_call_s_voice_tone_ends_with_the_call():
+    import inspect
+    from aurora.mobile.call import CallSession
+    source = inspect.getsource(CallSession.run)
+    finally_part = source[source.rindex("finally:"):]
+    assert 'emotions.note("voice", "")' in finally_part                  # cleared however the call ends

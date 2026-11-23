@@ -1610,18 +1610,20 @@ def test_the_email_report_reaches_only_a_phone_allowed_to_see_it(editing, phone)
 
 def test_a_photo_from_the_phone_is_read_on_the_pc(editing, phone):
     seen = []
-    editing.fake.vision = lambda photo: seen.append(len(photo)) or {"description": "I can see a cup.",
-                                                                      "text": ["MILK"], "expression": ""}
+    editing.fake.vision = lambda photo, selfie=False: seen.append((len(photo), selfie)) or {
+        "description": "I can see a cup.", "text": ["MILK"], "expression": ""}
     token = _paired(editing, phone)
     photo = b"\xff\xd8" + b"x" * 200_000                          # bigger than an ordinary request may be
     status, data, _ = call(editing, "POST", "/api/vision", raw=photo, token=token, phone=phone)
-    assert status == 200 and data["text"] == ["MILK"] and seen == [len(photo)]
+    assert status == 200 and data["text"] == ["MILK"] and seen == [(len(photo), False)]
+    status, _, _ = call(editing, "POST", "/api/vision?selfie=1", raw=photo, token=token, phone=phone)
+    assert status == 200 and seen[-1] == (len(photo), True)
     status, _, _ = call(editing, "POST", "/api/vision", raw=photo, phone=phone)      # not paired
     assert status in (401, 403)
 
 
 def test_a_photo_that_is_too_big_or_not_a_picture_is_refused(editing, phone):
-    def vision(photo):
+    def vision(photo, selfie=False):
         raise ValueError("That isn't a picture AURORA can open (JPEG or PNG).")
     editing.fake.vision = vision
     token = _paired(editing, phone)
@@ -1645,7 +1647,7 @@ def test_the_bridge_reads_a_real_jpeg_without_keeping_it(monkeypatch):
 
     class FakeAnalyzer:
         def analyse(self, image, read_text=False, name=""):
-            assert image.shape == (40, 60, 3) and read_text
+            assert image.image.shape[:2] == (40, 60) and read_text       # through AURORA's safe decoder
             return FakeReport()
 
         def expressions(self, image):
@@ -1658,3 +1660,46 @@ def test_the_bridge_reads_a_real_jpeg_without_keeping_it(monkeypatch):
     assert result == {"description": "Nothing in particular.", "text": ["HELLO"], "expression": ""}
     with pytest.raises(ValueError):
         bridge.vision(b"not a picture")
+
+
+def test_a_photo_bomb_is_refused_by_the_safe_decoder(monkeypatch):
+    import cv2
+    import numpy as np
+    from aurora.config import settings
+    from aurora.interface.mobile_bridge import MobileBridge
+    monkeypatch.setattr(settings, "VISION_MAX_PIXELS", 1000)
+    bridge = MobileBridge.__new__(MobileBridge)
+    bridge._vision = object()                                         # never reached
+    ok, png = cv2.imencode(".png", np.zeros((100, 100, 3), np.uint8))   # tiny file, 10,000 pixels
+    with pytest.raises(ValueError):
+        bridge.vision(png.tobytes())
+
+
+def test_faces_in_phone_photos_are_read_only_for_a_selfie():
+    import cv2
+    import numpy as np
+    from aurora.interface.mobile_bridge import MobileBridge
+    read = []
+
+    class Person:
+        label = "person"
+
+    class Report:
+        objects, text = [Person()], []
+
+        def message(self):
+            return "A person."
+
+    class Analyzer:
+        def analyse(self, image, read_text=False, name=""):
+            return Report()
+
+        def expressions(self, image):
+            read.append(True)
+            return "You look happy (fairly sure; expressions aren't always feelings)."
+
+    bridge = MobileBridge.__new__(MobileBridge)
+    bridge._vision = Analyzer()
+    ok, jpeg = cv2.imencode(".jpg", np.zeros((40, 60, 3), np.uint8))
+    assert bridge.vision(jpeg.tobytes())["expression"] == "" and read == []      # someone else, maybe
+    assert "happy" in bridge.vision(jpeg.tobytes(), selfie=True)["expression"]

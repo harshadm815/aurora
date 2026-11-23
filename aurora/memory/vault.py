@@ -11,8 +11,10 @@ its answers) but has no way to change them.
 - Self-development can't change this file or its page (aurora/develop/fence.py).
 
 Honest limits: DPAPI ties the data to your Windows account, so another program running as you could
-decrypt it, and whoever unlocks Windows as you can open AURORA. The PIN guards AURORA's own way in.
+decrypt it (or put back an older copy of the file, which also has the older wrong-PIN count), and whoever
+unlocks Windows as you can open AURORA. The PIN guards AURORA's own way in, not your Windows account.
 Forgot the PIN: the only way out is erasing the secure memory and starting again.
+A file that exists but can't be read is never treated as empty: nothing is saved over it.
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 from aurora.config import settings
 
@@ -58,6 +61,11 @@ def valid_pin(pin: str) -> bool:
     return isinstance(pin, str) and 4 <= len(pin) <= 64 and pin == pin.strip()
 
 
+UNREADABLE = ("Your secure memory couldn't be read (it's encrypted for your Windows account, and Windows couldn't "
+              "open it). Nothing was changed. If this keeps happening, \"Forgot PIN\" is the only way to start again.")
+_generation = 0                       # bumped on every change, so AURORA's reader never shows something removed
+
+
 class _Data:
     """The file's contents, read and written under one lock (shared by the reader and sessions)."""
     _lock = threading.RLock()
@@ -72,10 +80,16 @@ class _Data:
 
     def load(self) -> dict:
         with self._lock:
+            store = self._s()
             try:
-                data = self._s().load() or {}
+                data = store.load()
             except Exception:
-                raise VaultError("The secure memory couldn't be read (it's encrypted for your Windows account).")
+                raise VaultError(UNREADABLE)
+            if data is None:
+                path = getattr(store, "path", None)
+                if path is not None and Path(path).exists():
+                    raise VaultError(UNREADABLE)      # there, but unreadable: never "empty"
+                data = {}
             data.setdefault("entries", [])
             data.setdefault("failures", 0)
             data.setdefault("lockouts", 0)
@@ -83,8 +97,16 @@ class _Data:
             return data
 
     def save(self, data: dict) -> None:
+        global _generation
         with self._lock:
             self._s().save(data)
+            _generation += 1
+
+    def delete(self) -> None:
+        global _generation
+        with self._lock:
+            self._s().delete()
+            _generation += 1
 
 
 class VaultReader:
@@ -92,17 +114,17 @@ class VaultReader:
 
     def __init__(self, store=None):
         self._data = _Data(store)
-        self._cache: tuple[float, tuple[VaultEntry, ...]] | None = None
+        self._cache: tuple[int, float, tuple[VaultEntry, ...]] | None = None
 
     def entries(self) -> tuple[VaultEntry, ...]:
-        if self._cache and time.monotonic() - self._cache[0] < 10:
-            return self._cache[1]
+        if self._cache and self._cache[0] == _generation and time.monotonic() - self._cache[1] < 10:
+            return self._cache[2]
         try:
             rows = self._data.load()["entries"]
         except VaultError:
             rows = []
         found = tuple(VaultEntry(int(r["id"]), str(r["text"]), float(r.get("updated", 0))) for r in rows)
-        self._cache = (time.monotonic(), found)
+        self._cache = (_generation, time.monotonic(), found)
         return found
 
     def context_lines(self) -> list[str]:
@@ -128,13 +150,13 @@ class Vault:
         """The first PIN (only when none is set). Returns an open session."""
         if not valid_pin(pin):
             raise VaultError("Use 4 to 64 characters, without spaces at the ends.")
-        data = self._data.load()
+        data = self._data.load()                       # raises if the file is there but unreadable
         if data.get("pin"):
             raise VaultError("A PIN is already set. Unlock to change it.")
         salt = secrets.token_bytes(16)
         data["pin"] = {"salt": salt.hex(), "hash": _hash(pin, salt).hex()}
         self._data.save(data)
-        return VaultSession(self._data, self.clock)
+        return VaultSession(self._data, self.clock, _key=_SESSION_KEY)
 
     def unlock(self, pin: str) -> "VaultSession":
         data = self._data.load()
@@ -154,17 +176,23 @@ class Vault:
             raise VaultError("That PIN isn't right.")
         data["failures"], data["lockouts"], data["locked_until"] = 0, 0, 0.0
         self._data.save(data)
-        return VaultSession(self._data, self.clock)
+        return VaultSession(self._data, self.clock, _key=_SESSION_KEY)
 
     def erase(self) -> None:
         """Forgot the PIN: deletes the secure memory entirely (you confirm this on the page)."""
-        self._data._s().delete()
+        self._data.delete()
+
+
+_SESSION_KEY = object()               # only Vault (after a right PIN) can make a session
 
 
 class VaultSession:
-    """An unlocked moment (SESSION_SECONDS) in which you may read in full and change your secure memory."""
+    """An unlocked moment (SESSION_SECONDS without use) in which you may read in full and change your secure
+    memory. Only Vault.set_pin and Vault.unlock make one."""
 
-    def __init__(self, data: _Data, clock=time.time):
+    def __init__(self, data: _Data, clock=time.time, _key=None):
+        if _key is not _SESSION_KEY:
+            raise VaultError("The secure memory opens only with your PIN.")
         self._data = data
         self.clock = clock
         self.until = clock() + SESSION_SECONDS
@@ -173,16 +201,17 @@ class VaultSession:
     def open(self) -> bool:
         return self.clock() < self.until
 
-    def _check(self):
+    def _check(self, touch: bool = True):
         if not self.open:
-            raise VaultError("Locked again (after 5 minutes). Unlock with your PIN.")
-        self.until = self.clock() + SESSION_SECONDS       # activity keeps it open
+            raise VaultError("Locked again (after 5 minutes without use). Unlock with your PIN.")
+        if touch:
+            self.until = self.clock() + SESSION_SECONDS   # your actions keep it open; just showing it doesn't
 
     def lock(self) -> None:
         self.until = 0.0
 
-    def entries(self) -> list[VaultEntry]:
-        self._check()
+    def entries(self, touch: bool = False) -> list[VaultEntry]:
+        self._check(touch)
         return [VaultEntry(int(r["id"]), str(r["text"]), float(r.get("updated", 0))) for r in self._data.load()["entries"]]
 
     def add(self, text: str) -> VaultEntry:

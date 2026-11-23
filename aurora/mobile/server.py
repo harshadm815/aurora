@@ -264,7 +264,7 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(HTTPStatus.UNPROCESSABLE_ENTITY, str(error))
             elif (method, path) == ("POST", "/api/vision"):
                 try:                                       # a photo you took: objects, text, an expression
-                    result = bridge.vision(raw)
+                    result = bridge.vision(raw, selfie=self._query(full).get("selfie") == "1")
                 except ValueError as error:
                     raise ApiError(HTTPStatus.UNPROCESSABLE_ENTITY, str(error))
                 except RuntimeError as error:

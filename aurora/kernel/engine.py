@@ -503,6 +503,15 @@ class AuroraEngine:
         extra = []
         if context is not None:
             extra.append(context)
+        else:
+            try:                                       # your secure memory: also with learning off, or if it failed
+                from aurora.memory.auto import VAULT_CONTEXT_LIMIT, VAULT_HEADER
+                secure = self.auto_memory.vault.context_lines()[:VAULT_CONTEXT_LIMIT]
+                if secure:
+                    extra.append({"role": "system",
+                                  "content": VAULT_HEADER + "\n" + "\n".join(f"- {line}" for line in secure)})
+            except Exception:
+                logger.warning("Secure memory couldn't be read")
         try:                                       # how the user seems (aurora/emotions): tone only, never stored
             from aurora import emotions
             feeling = emotions.hint(message)

@@ -21,16 +21,20 @@ import java.util.concurrent.TimeUnit
  * Vosk hears you (the same small English model the PC uses, copied over the cable), the phone's model
  * answers (LocalBrain), Android's own voice speaks. Same events as a call to the PC (CallAudio.Listener),
  * so the call screen, transcript and after-call summary work unchanged. Talking over AURORA stops it;
- * "goodbye" or 20 s of silence ends the call. Nothing is recorded.
+ * "goodbye" or 20 s of silence (counted from the end of AURORA's answer) ends the call. Nothing is
+ * recorded. AURORA's phone skills work here too (reminders, timers, notes, to-dos, sums, the torch, and the
+ * internet if you allowed it), except what needs the screen; each exchange goes to the PC's conversation
+ * when it's back (history_import). The secure copy is never given to the model in a call (it would be said
+ * aloud, with no screen lock): a question that clearly matches it is only told where to look.
  */
 class LocalCall(private val context: Context, private val listener: CallAudio.Listener,
                 private val running: () -> Boolean, private val muted: () -> Boolean) {
     companion object {
         const val VOSK_FOLDER = "vosk-model-small-en-us-0.15"
         private const val RATE = 16000
-        private const val SILENCE_MS = 20_000L
         private val GOODBYE = Regex("""\b(good ?bye|bye( bye)?|that'?s all|hang up|end (the )?call)\b""", RegexOption.IGNORE_CASE)
-        const val GREETING = "Hi, it's AURORA, on your phone. Your PC can't be reached, so I can only talk for now."
+        const val GREETING = "Hi, it's AURORA, on your phone. Your PC can't be reached, but I can still set reminders, " +
+            "take notes and answer questions."
 
         fun voskFolder(context: Context) = File(context.getExternalFilesDir("models"), VOSK_FOLDER)
 
@@ -42,6 +46,7 @@ class LocalCall(private val context: Context, private val listener: CallAudio.Li
     private var tts: TextToSpeech? = null
     @Volatile private var speaking = false
     @Volatile private var interrupted = false             // you talked over AURORA: what you say next counts
+    @Volatile private var answeredAt = 0L                 // when AURORA last finished (or stopped) speaking
     private var spoken = CountDownLatch(0)
     private val history = mutableListOf<Pair<String, String>>()
 
@@ -91,7 +96,7 @@ class LocalCall(private val context: Context, private val listener: CallAudio.Li
                         lastSpeech = System.currentTimeMillis()
                         listener.onPartial(partial)
                         if (speaking && partial.split(" ").size >= 2) interrupt()   // you talked over AURORA
-                    } else if (!speaking && System.currentTimeMillis() - lastSpeech > SILENCE_MS) {
+                    } else if (!speaking && CallQuiet.tooLong(System.currentTimeMillis(), lastSpeech, answeredAt)) {
                         say("I'll let you go. Bye for now.", wait = true)
                         return "silence"
                     }
@@ -109,11 +114,8 @@ class LocalCall(private val context: Context, private val listener: CallAudio.Li
                     return "goodbye"
                 }
                 listener.onState("thinking")
-                val answer = try {
-                    LocalBrain.reply(context, history + ("user" to heard), maxTokens = 120)
-                } catch (error: Exception) {
-                    "Sorry, I couldn't think of an answer just now."
-                }.ifBlank { "Sorry, I didn't catch that." }
+                val answer = respond(heard)
+                lastSpeech = System.currentTimeMillis()              // the silence counts from AURORA's answer
                 history += "user" to heard
                 history += "assistant" to answer
                 if (!running()) break
@@ -137,6 +139,46 @@ class LocalCall(private val context: Context, private val listener: CallAudio.Li
         }
     }
 
+    /**
+     * AURORA's answer to [heard]: a phone skill when it's one (nothing that needs the screen), else the
+     * phone's model, given your matching memories and (if you allowed the internet) Wikipedia's summary.
+     * Each real exchange is queued for the PC's conversation.
+     */
+    private fun respond(heard: String): String {
+        val online = Skills.internetAllowed(context)
+        val ask = try { Intents.parse(heard, System.currentTimeMillis()) } catch (error: Exception) { null }
+        if (ask != null) {
+            val outcome = Skills.run(context, ask, online, inCall = true)
+            if (outcome != null) {
+                if (outcome.record) record(heard, outcome.reply)
+                return outcome.reply.ifBlank { "Done." }
+            }
+        }
+        // The internet only for a question Intents found for it (never about you), and only if you allowed it.
+        val question = (ask as? Ask.WebQuestion)?.question?.takeIf { online }
+        val notes = try { Skills.notes(context, heard, question, inCall = true) }
+                    catch (error: Exception) { Skills.Notes(emptyList(), "") }
+        val reply = try {
+            LocalBrain.reply(context, history + ("user" to heard), maxTokens = 120, notes = notes.lines)
+        } catch (error: Exception) {
+            return "Sorry, I couldn't think of an answer just now."
+        }
+        if (reply.isBlank()) return "Sorry, I didn't catch that."
+        // Never the case in a call (no secure lines are given), but if it were: never kept or sent to the PC.
+        if (notes.secure) return reply
+        record(heard, reply + if (notes.source.isNotEmpty()) "\n\n" + notes.source else "")
+        return if (notes.hint) "$reply ${Skills.SECURE_HINT_CALL}" else reply
+    }
+
+    /** Puts an exchange in the queue for the PC's conversation (sent when the PC is back). */
+    private fun record(heard: String, reply: String) {
+        try {
+            Offline.enqueue(context, "history_import", JSONObject().put("text", heard).put("reply", reply))
+        } catch (error: Exception) {
+            android.util.Log.w("AURORA.call", "Queue: ${error.javaClass.simpleName}")
+        }
+    }
+
     /** Starts speaking [text]; the microphone keeps listening meanwhile. [wait]: return only when it's said. */
     private fun say(text: String, wait: Boolean = false) {
         val voice = tts ?: return
@@ -157,6 +199,7 @@ class LocalCall(private val context: Context, private val listener: CallAudio.Li
     private fun finished(done: CountDownLatch) {
         done.countDown()
         if (spoken === done) {
+            answeredAt = System.currentTimeMillis()
             speaking = false
             listener.onState("listening")
         }
@@ -165,7 +208,20 @@ class LocalCall(private val context: Context, private val listener: CallAudio.Li
     private fun interrupt() {
         interrupted = true
         tts?.stop()
+        answeredAt = System.currentTimeMillis()
         speaking = false
         listener.onState("listening")
     }
+}
+
+/** When an offline call has been quiet long enough to end (kept apart from Android so it can be tested). */
+object CallQuiet {
+    const val SILENCE_MS = 20_000L
+
+    /**
+     * True when the call has been quiet too long at [now]: [SILENCE_MS] since the later of your last words
+     * ([heard]) and the end of AURORA's last answer ([answered]), so thinking and speaking time never count
+     * as your silence.
+     */
+    fun tooLong(now: Long, heard: Long, answered: Long): Boolean = now - maxOf(heard, answered) > SILENCE_MS
 }

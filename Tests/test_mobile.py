@@ -1703,3 +1703,377 @@ def test_faces_in_phone_photos_are_read_only_for_a_selfie():
     ok, jpeg = cv2.imencode(".jpg", np.zeros((40, 60, 3), np.uint8))
     assert bridge.vision(jpeg.tobytes())["expression"] == "" and read == []      # someone else, maybe
     assert "happy" in bridge.vision(jpeg.tobytes(), selfie=True)["expression"]
+
+
+# --- AURORA on the phone without the PC, then sync (0.64.0) --------------------------------
+
+class _Timer:
+    """Reminder timers that never run by themselves."""
+
+    def __init__(self, delay, function, args=()):
+        self.delay, self.daemon = delay, False
+
+    def start(self):
+        pass
+
+    def cancel(self):
+        pass
+
+
+class _SyncBackend:
+    """Just enough of the Backend for the bridge's sync methods: the Reminders and To-do tools."""
+
+    def __init__(self, now):
+        from aurora.automation.reminders import ReminderScheduler
+        from aurora.tool_plugins.reminders import RemindersTool
+        from aurora.tool_plugins.todos import TodoTool
+        self.tools = {"Reminders": RemindersTool(ReminderScheduler(timer_factory=_Timer, clock=lambda: now)),
+                      "To-do": TodoTool()}
+
+    def tool(self, name):
+        return self.tools.get(name)
+
+
+SYNC_NOW = datetime(2026, 12, 1, 10, 0)
+
+
+@pytest.fixture
+def syncing(tmp_path):
+    from aurora.interface.mobile_bridge import MobileBridge
+    bridge = MobileBridge(_SyncBackend(SYNC_NOW))
+    server = MobileServer(bridge, DeviceStore(tmp_path / "m.db"), port=0)
+    server.start()
+    _ALLOWED_PORTS.add(server.port)
+    server.fake = bridge
+    yield server
+    server.stop()
+
+
+def test_a_reminder_made_on_the_phone_is_kept_on_the_pc(syncing, phone):
+    token = _paired(syncing, phone)
+    body = {"text": "call Mum", "due": "2026-12-01T18:00", "op": "op-rem-0001"}
+    status, data, _ = call(syncing, "POST", "/api/reminders", body, token=token, phone=phone)
+    assert status == 200 and data["ok"] and isinstance(data["id"], int)
+    assert call(syncing, "POST", "/api/reminders", body, token=token, phone=phone)[1]["duplicate"]   # retried
+    again = dict(body, op="op-rem-0002")                       # the same reminder under another id
+    assert call(syncing, "POST", "/api/reminders", again, token=token, phone=phone)[1]["id"] == data["id"]
+    assert syncing.fake.reminders() == [{"id": data["id"], "text": "call Mum", "due": "2026-12-01T18:00"}]
+
+
+def test_a_past_or_far_reminder_from_the_phone_is_skipped(syncing, phone):
+    token = _paired(syncing, phone)
+    past = {"text": "rang on the phone already", "due": "2026-12-01T09:30", "op": "op-rem-0003"}
+    far = {"text": "next week", "due": "2026-12-03T09:30", "op": "op-rem-0004"}
+    assert call(syncing, "POST", "/api/reminders", past, token=token, phone=phone)[1] == {"ok": True, "skipped": "past"}
+    assert call(syncing, "POST", "/api/reminders", far, token=token, phone=phone)[1] == {"ok": True, "skipped": "too_far"}
+    assert syncing.fake.reminders() == []
+    for bad in ("tomorrow", "2026-12-01", "2026-12-01 18:00", "2026-12-01T18:00:00", "", "2026-13-01T18:00"):
+        assert call(syncing, "POST", "/api/reminders", {"text": "x", "due": bad}, token=token, phone=phone)[0] == 400
+
+
+def test_too_many_reminders_from_the_phone_are_refused(syncing, phone, monkeypatch):
+    monkeypatch.setattr(settings, "REMINDER_MAX_ACTIVE", 2)
+    token = _paired(syncing, phone)
+    for n in range(2):
+        body = {"text": f"r{n}", "due": f"2026-12-01T1{n + 1}:00"}
+        assert call(syncing, "POST", "/api/reminders", body, token=token, phone=phone)[0] == 200
+    status, data, _ = call(syncing, "POST", "/api/reminders", {"text": "r3", "due": "2026-12-01T15:00"},
+                           token=token, phone=phone)
+    assert status == 409 and "error" in data
+
+
+def test_the_to_do_list_syncs_both_ways(syncing, phone):
+    token = _paired(syncing, phone)
+    uid = "t-0123456789abcdef"
+    add = {"uid": uid, "text": "buy  milk", "op": "op-todo-0001"}
+    assert call(syncing, "POST", "/api/todos", add, token=token, phone=phone)[1] == {"ok": True}
+    assert call(syncing, "POST", "/api/todos", add, token=token, phone=phone)[1]["duplicate"]
+    assert call(syncing, "POST", "/api/todos", dict(add, op="op-todo-0009"), token=token, phone=phone)[0] == 200
+    syncing.fake.add_todo("call the bank")                                          # added on the PC
+    todos = call(syncing, "GET", "/api/todos", token=token, phone=phone)[1]["todos"]
+    assert sorted(t["text"] for t in todos) == ["buy milk", "call the bank"]        # the same uid kept once
+    assert set(todos[0]) == {"uid", "text", "done", "updated"}
+    done = {"uid": uid, "done": True, "changed_at": time.time() + 5, "op": "op-todo-0002"}
+    assert call(syncing, "POST", "/api/todos/done", done, token=token, phone=phone)[1] == {"ok": True, "kept_pc": False}
+    assert next(t for t in syncing.fake.todos() if t["uid"] == uid)["done"] is True
+    gone = {"uid": uid, "changed_at": time.time() + 5, "op": "op-todo-0003"}
+    assert call(syncing, "POST", "/api/todos/delete", gone, token=token, phone=phone)[1] == {"ok": True, "kept_pc": False}
+    assert [t["text"] for t in syncing.fake.todos()] == ["call the bank"]
+    again = dict(gone, op="op-todo-0004")                                            # already gone: fine
+    assert call(syncing, "POST", "/api/todos/delete", again, token=token, phone=phone)[1]["ok"] is True
+    status, data, _ = call(syncing, "POST", "/api/todos/done", {"uid": uid, "done": False}, token=token, phone=phone)
+    assert status == 404 and "error" in data
+
+
+def test_a_to_do_added_and_ticked_offline_stays_ticked(syncing, phone):
+    # The add carries when it was made, so the tick queued after it isn't taken for the older change.
+    token = _paired(syncing, phone)
+    uid = "t-00000000000000aa"
+    made = time.time() - 8 * 3600                                             # this morning, offline
+    add = {"uid": uid, "text": "milk", "changed_at": made, "op": "op-todo-0101"}
+    assert call(syncing, "POST", "/api/todos", add, token=token, phone=phone)[1] == {"ok": True}
+    done = {"uid": uid, "done": True, "changed_at": made + 60, "op": "op-todo-0102"}
+    assert call(syncing, "POST", "/api/todos/done", done, token=token, phone=phone)[1] == {"ok": True, "kept_pc": False}
+    assert syncing.fake.todos()[0]["done"] is True
+    gone = {"uid": uid, "changed_at": made + 120, "op": "op-todo-0103"}
+    assert call(syncing, "POST", "/api/todos/delete", gone, token=token, phone=phone)[1] == {"ok": True, "kept_pc": False}
+    assert syncing.fake.todos() == []
+    late = {"uid": "t-00000000000000bb", "text": "x", "changed_at": "soon"}
+    assert call(syncing, "POST", "/api/todos", late, token=token, phone=phone)[0] == 400
+
+
+def test_the_newer_to_do_change_wins(syncing, phone):
+    token = _paired(syncing, phone)
+    item = syncing.fake.add_todo("water the plants")
+    earlier = item["updated"] - 60                                                   # the PC's copy is newer
+    done = {"uid": item["uid"], "done": True, "changed_at": earlier}
+    assert call(syncing, "POST", "/api/todos/done", done, token=token, phone=phone)[1]["kept_pc"] is True
+    gone = {"uid": item["uid"], "changed_at": earlier}
+    assert call(syncing, "POST", "/api/todos/delete", gone, token=token, phone=phone)[1]["kept_pc"] is True
+    assert [(t["text"], t["done"]) for t in syncing.fake.todos()] == [("water the plants", False)]
+
+
+def test_broken_to_do_changes_are_refused(syncing, phone):
+    token = _paired(syncing, phone)
+    for path, body in (("/api/todos", {"uid": "t-0123456789abcdef", "text": "  "}),
+                       ("/api/todos", {"uid": "../../x", "text": "milk"}),
+                       ("/api/todos/done", {"uid": "t-0123456789abcdef", "done": "yes"}),
+                       ("/api/todos/done", {"done": True}),
+                       ("/api/todos/delete", {"uid": 5}),
+                       ("/api/todos/delete", {"uid": "t-0123456789abcdef", "changed_at": "soon"})):
+        assert call(syncing, "POST", path, body, token=token, phone=phone)[0] == 400, (path, body)
+    assert call(syncing, "POST", "/api/todos", {"text": "no uid: the PC makes one"}, token=token,
+                phone=phone)[0] == 200
+    assert call(syncing, "GET", "/api/todos", token=token)[0] == 401                  # unsigned
+    assert syncing.fake.todos()[0]["uid"].startswith("t-")
+
+
+def test_a_full_to_do_list_is_refused(syncing, phone, monkeypatch):
+    from aurora.automation import todos
+    monkeypatch.setattr(todos, "MAX_ITEMS", 1)
+    token = _paired(syncing, phone)
+    assert call(syncing, "POST", "/api/todos", {"text": "one"}, token=token, phone=phone)[0] == 200
+    status, data, _ = call(syncing, "POST", "/api/todos", {"text": "two"}, token=token, phone=phone)
+    assert status == 423 and "error" in data                  # the phone keeps it and sends the rest
+
+
+def test_the_secure_memory_reaches_the_phone_only_when_you_allow_it(syncing, phone):
+    from aurora.memory.vault import Vault
+    token = _paired(syncing, phone)
+    syncing.store.set_permissions(syncing.store.devices()[0].id, memories=True)
+    assert call(syncing, "GET", "/api/vault", token=token, phone=phone)[1] == {"on": False, "entries": []}
+    session = Vault().set_pin("4821")
+    session.add("My blood group is O+")
+    assert call(syncing, "GET", "/api/vault", token=token, phone=phone)[1] == {"on": False, "entries": []}
+    session.set_phone_copy(True)
+    copy = call(syncing, "GET", "/api/vault", token=token, phone=phone)[1]
+    assert copy["on"] is True and [e["text"] for e in copy["entries"]] == ["My blood group is O+"]
+    assert set(copy["entries"][0]) == {"id", "text", "updated"}
+    session.set_phone_copy(False)
+    assert call(syncing, "GET", "/api/vault", token=token, phone=phone)[1] == {"on": False, "entries": []}
+
+
+def test_the_secure_memory_needs_the_phone_s_memories_permission_too(syncing, phone):
+    from aurora.memory.vault import Vault
+    token = _paired(syncing, phone)
+    Vault().set_pin("4821").add("My blood group is O+")
+    Vault().unlock("4821").set_phone_copy(True)
+    # Switched on in the vault, but this phone may not see memories: it gets nothing and deletes its copy.
+    assert call(syncing, "GET", "/api/vault", token=token, phone=phone)[1] == \
+        {"on": False, "entries": [], "reason": "not_allowed"}
+    syncing.store.set_permissions(syncing.store.devices()[0].id, memories=True)
+    assert call(syncing, "GET", "/api/vault", token=token, phone=phone)[1]["on"] is True
+    syncing.store.set_permissions(syncing.store.devices()[0].id, memories=False)
+    assert call(syncing, "GET", "/api/vault", token=token, phone=phone)[1]["on"] is False
+
+
+def test_a_secure_memory_that_cant_be_read_isnt_switched_off(syncing, phone):
+    from aurora.memory.vault import Vault
+    token = _paired(syncing, phone)
+    syncing.store.set_permissions(syncing.store.devices()[0].id, memories=True)
+    Vault().set_pin("4821").set_phone_copy(True)
+    settings.VAULT_FILE.write_bytes(b"not decryptable")
+    status, data, _ = call(syncing, "GET", "/api/vault", token=token, phone=phone)
+    assert status == 503 and "error" in data and "entries" not in data      # the phone keeps its copy
+
+
+def test_the_phone_gets_what_it_needs_to_answer_alone(syncing, phone, monkeypatch):
+    token = _paired(syncing, phone)
+    monkeypatch.setattr(settings, "RESEARCH_CONTACT", "")
+    monkeypatch.setattr(settings, "DEFAULT_LOCATION", None)
+    assert call(syncing, "GET", "/api/phone/setup", token=token, phone=phone)[1] == \
+        {"research_contact": "", "weather_place": ""}
+    monkeypatch.setattr(settings, "RESEARCH_CONTACT", "me@example.com")
+    monkeypatch.setattr(settings, "DEFAULT_LOCATION", "Pune")
+    assert call(syncing, "GET", "/api/phone/setup", token=token, phone=phone)[1] == \
+        {"research_contact": "me@example.com", "weather_place": "Pune"}
+
+
+def test_the_new_routes_wait_while_aurora_is_closed(syncing, phone):
+    token = _paired(syncing, phone)
+    syncing.fake.closed = True
+    try:
+        for method, path in (("GET", "/api/todos"), ("GET", "/api/vault"), ("GET", "/api/phone/setup"),
+                             ("POST", "/api/reminders"), ("POST", "/api/todos")):
+            body = {"text": "x", "due": "2026-12-01T18:00"} if method == "POST" else None
+            assert call(syncing, method, path, body, token=token, phone=phone)[0] == 503, path
+    finally:
+        syncing.fake.closed = False
+
+
+def test_an_unreadable_to_do_list_is_never_replaced_from_the_phone(syncing, phone):
+    token = _paired(syncing, phone)
+    settings.TODO_FILE.parent.mkdir(parents=True, exist_ok=True)
+    settings.TODO_FILE.write_bytes(b"not decryptable")
+    uid = "t-0123456789abcdef"
+    # 423, not 503: only the to-do list is stuck, so the phone keeps these and sends everything else.
+    assert call(syncing, "GET", "/api/todos", token=token, phone=phone)[0] == 423
+    for path, body in (("/api/todos", {"text": "milk"}), ("/api/todos/done", {"uid": uid, "done": True}),
+                       ("/api/todos/delete", {"uid": uid})):
+        status, data, _ = call(syncing, "POST", path, dict(body, op="op-" + path[5:].replace("/", "-") + "-1"),
+                               token=token, phone=phone)
+        assert status == 423 and "error" in data, path
+    assert settings.TODO_FILE.read_bytes() == b"not decryptable"
+    # Nothing else is held up: reminders, the phone's setup and the vault answer as usual.
+    body = {"text": "call Mum", "due": "2026-12-01T18:00", "op": "op-rem-0100"}
+    assert call(syncing, "POST", "/api/reminders", body, token=token, phone=phone)[0] == 200
+    assert call(syncing, "GET", "/api/phone/setup", token=token, phone=phone)[0] == 200
+    assert call(syncing, "GET", "/api/vault", token=token, phone=phone)[0] == 200
+    # A to-do change refused like this isn't marked as applied: it goes through once the list is readable.
+    settings.TODO_FILE.unlink()
+    status, data, _ = call(syncing, "POST", "/api/todos", {"text": "milk", "op": "op-todos-1"}, token=token, phone=phone)
+    assert status == 200 and "duplicate" not in data
+
+
+# --- Queued changes run once, even while the first try is still running (R4, R10) -------------------
+
+def _upload_op(server, phone, token, data, op, name="call.txt", digest=None):
+    path = "/api/file?name=" + urllib.parse.quote(name) + "&op=" + op            # the op is in the signed path
+    digest = digest or hashlib.sha256(data).hexdigest()
+    when, nonce = str(int(time.time())), secrets.token_urlsafe(12)
+    signature = phone.key.sign(signing.canonical("POST", path, when, nonce, b"", digest), ec.ECDSA(hashes.SHA256()))
+    headers = {"X-Aurora-Time": when, "X-Aurora-Nonce": nonce, "X-Aurora-Signature": base64.b64encode(signature).decode(),
+               "X-Aurora-Content-Sha256": digest, "Content-Type": "application/octet-stream"}
+    return call(server, "POST", path, raw=data, token=token, headers=headers)
+
+
+def test_a_queued_upload_whose_reply_was_lost_is_saved_once(server, phone, received):
+    token = _paired(server, phone)
+    folder = settings.MOBILE_FILES_DIR
+    status, first, _ = _upload_op(server, phone, token, b"the transcript", "op-up-0001")
+    assert status == 200 and first["saved"] == "call.txt"
+    status, again, _ = _upload_op(server, phone, token, b"the transcript", "op-up-0001")     # the phone retried
+    assert status == 200 and again == {"saved": "call.txt", "duplicate": True}
+    assert [p.name for p in folder.iterdir()] == ["call.txt"] and len(received) == 1
+    # The connection stays usable after a duplicate (its body was read, not left on the wire).
+    assert _upload_op(server, phone, token, b"another call", "op-up-0002")[0] == 200
+    assert sorted(p.name for p in folder.iterdir()) == ["call (2).txt", "call.txt"]
+    # A try that failed isn't marked: its retry is saved.
+    status, data, _ = _upload_op(server, phone, token, b"x", "op-up-0003", digest="00" * 32)
+    assert status == 422
+    assert _upload_op(server, phone, token, b"x", "op-up-0003")[1]["saved"] == "call (3).txt"
+    # The op is signed: changing it in the path breaks the signature.
+    path = "/api/file?name=call.txt&op=op-up-0004"
+    headers = phone.sign("POST", "/api/file?name=call.txt&op=op-up-0001")
+    assert call(server, "POST", path, raw=b"y", token=token, headers=headers)[0] == 401
+
+
+def test_a_queued_upload_still_arriving_is_kept_for_later(server, phone, received):
+    token = _paired(server, phone)
+    server.ops.running.add("op-up-0100")                          # the first try is still being received
+    status, data, _ = _upload_op(server, phone, token, b"again", "op-up-0100")
+    assert status == 503 and "error" in data                      # the phone keeps it queued (WAIT)
+    assert not settings.MOBILE_FILES_DIR.exists() or list(settings.MOBILE_FILES_DIR.iterdir()) == []
+
+
+def test_a_queued_chat_retried_while_it_runs_is_never_run_twice(server, phone):
+    token = _paired(server, phone)
+    started, release = threading.Event(), threading.Event()
+    plain = server.fake.chat
+
+    def slow(text, device):
+        started.set()
+        release.wait(10)
+        return plain(text, device)
+
+    server.fake.chat = slow
+    body = {"text": "add milk to my to-do list", "op": "op-chat-0001"}
+    first = {}
+    worker = threading.Thread(target=lambda: first.update(answer=call(server, "POST", "/api/chat", body,
+                                                                      token=token, phone=phone)))
+    worker.start()
+    try:
+        assert started.wait(10)
+        status, again, _ = call(server, "POST", "/api/chat", body, token=token, phone=phone)   # Wi-Fi came back
+        assert status == 200 and again == {"ok": True, "duplicate": True, "reply": "", "pending": True}
+    finally:
+        release.set()
+        worker.join(10)
+    assert first["answer"][1]["reply"] == "echo: add milk to my to-do list"
+    later = call(server, "POST", "/api/chat", body, token=token, phone=phone)[1]           # its reply was lost
+    assert later["duplicate"] is True and later["pending"] is False
+    assert server.fake.said == [("Pixel", "add milk to my to-do list")]                     # run once
+
+
+def test_a_queued_chat_that_failed_runs_on_retry_but_a_timed_out_one_doesnt(server, phone):
+    token = _paired(server, phone)
+    plain = server.fake.chat
+
+    def broken(text, device):
+        raise RuntimeError("AURORA is still starting.")
+
+    server.fake.chat = broken
+    body = {"text": "hello", "op": "op-chat-0101"}
+    assert call(server, "POST", "/api/chat", body, token=token, phone=phone)[0] == 503    # the phone keeps it
+    server.fake.chat = plain
+    assert call(server, "POST", "/api/chat", body, token=token, phone=phone)[1]["reply"] == "echo: hello"
+
+    def late(text, device):
+        plain(text, device)
+        raise TimeoutError("AURORA took too long to answer.")    # the backend still finishes it
+
+    server.fake.chat = late
+    body = {"text": "remind me at 6", "op": "op-chat-0102"}
+    assert call(server, "POST", "/api/chat", body, token=token, phone=phone)[0] == 500
+    server.fake.chat = plain
+    again = call(server, "POST", "/api/chat", body, token=token, phone=phone)[1]
+    assert again["duplicate"] is True and again["pending"] is False
+    assert [text for _, text in server.fake.said] == ["hello", "remind me at 6"]
+
+
+def test_a_chat_aurora_couldnt_run_is_not_an_answer():
+    """Paused, or its model failed: the bridge says so instead of answering, so a queued chat isn't lost."""
+    class Signal:
+        def emit(self, *args):
+            pass
+
+    class PausedBackend:
+        remote_exchange = Signal()
+
+        def on_gui(self, callback, value=None):
+            callback(value)
+
+        def send_message(self, text, replied, failed, source=""):
+            failed("AURORA is paused. Resume it to continue.")
+
+    from aurora.interface.mobile_bridge import MobileBridge
+    with pytest.raises(RuntimeError, match="paused"):
+        MobileBridge(PausedBackend(), timeout=2).chat("turn off the lights", "Pixel")
+
+
+def test_a_retried_reminder_learns_its_id(syncing, phone):
+    token = _paired(syncing, phone)
+    body = {"text": "call  Mum", "due": "2026-12-01T18:00", "op": "op-rem-0201"}
+    made = call(syncing, "POST", "/api/reminders", body, token=token, phone=phone)[1]
+    again = call(syncing, "POST", "/api/reminders", body, token=token, phone=phone)[1]
+    assert again["duplicate"] is True and again["id"] == made["id"]
+    # Applied before results were kept: found by its text and time instead.
+    with sqlite3.connect(syncing.store.path) as db:
+        db.execute("DELETE FROM op_results")
+    again = call(syncing, "POST", "/api/reminders", body, token=token, phone=phone)[1]
+    assert again["duplicate"] is True and again["id"] == made["id"]
+    # What a retry is told keeps ids and flags only, never the reminder's text.
+    with sqlite3.connect(syncing.store.path) as db:
+        call(syncing, "POST", "/api/reminders", dict(body, op="op-rem-0202"), token=token, phone=phone)
+        stored = " ".join(row[0] for row in db.execute("SELECT result FROM op_results"))
+    assert "Mum" not in stored and str(made["id"]) in stored

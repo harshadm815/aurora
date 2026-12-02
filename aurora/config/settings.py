@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 APP_NAME = "AURORA"
-VERSION = "0.63.0"
+VERSION = "0.64.0"
 
 USER_NAME = "Harry"
 
@@ -339,6 +339,8 @@ EMOTIONS_FACE = True        # from your face, in pictures you show AURORA
 VISION_MODELS_DIR = PROJECT_ROOT / "Models" / "vision"
 # Your secure memory (aurora/memory/vault.py): encrypted; only you change it, with your PIN.
 VAULT_FILE = DATA_DIR / "secure_memory.bin"
+# Your to-do list, shared with the phone (encrypted; aurora/automation/todos.py).
+TODO_FILE = DATA_DIR / "todos.bin"
 # Emergency calls (aurora/alerts): the YouTube API key and channel (encrypted), what has already
 # called you (ids only), and alerts the closed-app helper found for AURORA to ring (encrypted).
 YOUTUBE_FILE = DATA_DIR / "youtube.bin"

@@ -2,10 +2,13 @@ package app.aurora.companion
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,7 +18,9 @@ import android.text.InputFilter
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
@@ -47,9 +52,15 @@ class MainActivity : Activity(), Live.Listener {
         private const val SCREENING = 5
         private const val HEALTH_STEPS = 6
         private const val PICK_FAMILY = 8
+        private const val CONTACTS = 11                    // "call Mum" / "text Rahul …": find the number
+        private const val SMS = 12                         // sending a text you confirmed
+        private const val UNLOCK_SECURE = 13               // the screen-lock check before the secure copy is shown
         private const val QUEUED = "⏳ Kept on this phone. AURORA gets it as soon as your PC is back, and the reply comes as a notification."
+        private const val MAYBE_DONE = "⏳ Your PC may already have this: the connection dropped before its answer " +
+            "came. So I haven't done it on the phone: it goes to your PC as soon as it's back, and it's done only once."
         private const val NEEDS_PC = "⏳ That needs your PC, so it's kept on this phone and goes to AURORA as soon as your PC is back."
         private const val OFFLINE_TAG = "\n\n· offline, on your phone"
+        private const val PHONE_TAG = "\n\n· on your phone"
     }
 
     private lateinit var aurora: Aurora
@@ -69,8 +80,15 @@ class MainActivity : Activity(), Live.Listener {
     private var chatScroll: ScrollView? = null
     private var chatLoaded = false
     private var chatInput: EditText? = null
+    private var waitingAsk: Waiting? = null                         // a call or text waiting for the contacts permission
+    private var waitingText: Waiting? = null                        // a text you confirmed, waiting for the SMS permission
+
+    /** A message on the phone waiting for a permission: what you wrote, what it asks, its reply bubble. */
+    private class Waiting(val message: String, val ask: Ask, val answer: LinearLayout, val tag: String,
+                          val confirm: Confirm? = null)
 
     // Memory
+    private var secureShown = false                                 // the secure copy, after the screen-lock check
     private var memories: JSONArray? = null
     private var memoriesAt = ""
     private var memoryQuery = ""
@@ -172,7 +190,32 @@ class MainActivity : Activity(), Live.Listener {
     override fun onPause() {
         Live.visible = false
         Live.remove(this)
+        hideSecure()
         super.onPause()
+    }
+
+    override fun onStop() {
+        hideSecure()
+        Skills.secureClosed()                     // leaving AURORA closes the secure copy to the model too
+        super.onStop()
+    }
+
+    /**
+     * Takes the secure copy off the screen as soon as you leave (Home, another app, the screen turning off):
+     * it asks for the screen lock again next time. The screen-lock check itself pauses this screen too; its
+     * answer (onActivityResult) shows the copy again before the screen comes back.
+     */
+    private fun hideSecure() {
+        if (!secureShown) return
+        secureShown = false
+        if (tab == "memory" && aurora.paired) show()
+        guardScreen()
+    }
+
+    /** While the secure copy is on screen, Android keeps it out of screenshots and the Recents preview. */
+    private fun guardScreen() {
+        if (secureShown && tab == "memory") window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     override fun onDestroy() {
@@ -213,7 +256,13 @@ class MainActivity : Activity(), Live.Listener {
         try { task() } catch (error: Exception) { /* each task reports its own problems */ }
     }
 
-    private fun ui(task: () -> Unit) = runOnUiThread { if (!isFinishing) task() }
+    private fun ui(task: () -> Unit) = runOnUiThread { if (alive()) task() }
+
+    /**
+     * True while this screen can still show things: not finishing and not destroyed (turning the phone or
+     * switching dark mode destroys it without finishing it; a dialog shown then would crash the app).
+     */
+    private fun alive() = !isFinishing && !isDestroyed
 
     private fun refreshRoute() = background {
         val route = try { aurora.get("/api/status"); aurora.route } catch (error: IOException) { null }
@@ -249,6 +298,7 @@ class MainActivity : Activity(), Live.Listener {
             return
         }
         nav.visibility = View.VISIBLE
+        if (tab != "memory") secureShown = false
         for ((key, symbol, label) in listOf(Triple("home", "⌂", "Home"), Triple("chat", "\u2709\uFE0E", "Chat"),
             Triple("call", "✆", "Call"), Triple("memory", "◈", "Memory"), Triple("control", "⚙", "Control"))) {
             nav.addView(navItem(key, symbol, label), LinearLayout.LayoutParams(0, -2, 1f))
@@ -260,6 +310,7 @@ class MainActivity : Activity(), Live.Listener {
             "control" -> controlScreen()
             else -> homeScreen()
         })
+        guardScreen()
     }
 
     private fun navItem(key: String, symbol: String, label: String): View {
@@ -314,7 +365,7 @@ class MainActivity : Activity(), Live.Listener {
             .setNegativeButton("Cancel") { _, _ -> starting = false }
             .setCancelable(false)
             .create()
-        val shown = Runnable { if (starting) dialog.show() }
+        val shown = Runnable { if (starting && alive()) dialog.show() }
         content.postDelayed(shown, 600)                  // only if it takes a moment
         fun finish(problem: String?) = ui {
             content.removeCallbacks(shown)
@@ -361,6 +412,32 @@ class MainActivity : Activity(), Live.Listener {
     }
 
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        if (!alive()) return                                  // a destroyed screen: its waiting ask is gone too
+        if (code == CONTACTS) {
+            val waiting = waitingAsk ?: return
+            waitingAsk = null
+            if (PhoneTools.contactsAllowed(this)) onPhone(waiting.message, waiting.ask, waiting.answer, waiting.tag)
+            else {
+                fill(waiting.answer, "I can't call or text someone by name without your contacts." + waiting.tag, p.warn)
+                AlertDialog.Builder(this).setMessage("AURORA looks up a number in your contacts only when you ask it " +
+                    "to call or text someone, and only on this phone. If Android no longer asks, allow Contacts in " +
+                    "Settings → Apps → AURORA → Permissions.").setPositiveButton("OK", null).show()
+            }
+            return
+        }
+        if (code == SMS) {
+            val waiting = waitingText ?: return
+            waitingText = null
+            val confirm = waiting.confirm ?: return
+            if (PhoneTools.smsAllowed(this)) finishConfirm(waiting.message, confirm, waiting.answer, waiting.tag)
+            else AlertDialog.Builder(this).setMessage("Without permission to send texts, AURORA opens your messages " +
+                "app with the text ready, and you press send. To let AURORA send texts you've confirmed, allow SMS " +
+                "in Settings → Apps → AURORA → Permissions.")
+                .setPositiveButton("OK") { _, _ -> finishConfirm(waiting.message, confirm, waiting.answer, waiting.tag) }
+                .setCancelable(false)
+                .show()
+            return
+        }
         if (code == HEALTH_STEPS) {
             if (Health.stepsAllowed(this)) Health.setOn(this, true)
             else AlertDialog.Builder(this).setMessage("Step counting needs Android's \"Physical activity\" " +
@@ -470,8 +547,11 @@ class MainActivity : Activity(), Live.Listener {
         fun showReminders(reminders: JSONArray, offline: Boolean) {
             coming.removeAllViews()
             val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-            val upcoming = (0 until reminders.length()).map { reminders.getJSONObject(it) }
+            // The PC's reminders and the ones made on this phone that the PC doesn't have yet.
+            val upcoming = ((0 until reminders.length()).map { reminders.getJSONObject(it) } + Alarms.local(this))
                 .filter { (Alarms.dueAt(it.optString("due")) ?: 0L) + Alarms.GRACE_MS > System.currentTimeMillis() }
+                .distinctBy { it.optString("due") + "|" + it.optString("text") }
+                .sortedBy { Alarms.dueAt(it.optString("due")) ?: 0L }
             if (offline) coming.addView(kit.note("From this phone's copy: they ring here even while your PC is off."))
             if (upcoming.isEmpty()) coming.addView(kit.note("No reminders waiting."))
             for (r in upcoming.take(4)) {
@@ -493,7 +573,8 @@ class MainActivity : Activity(), Live.Listener {
             kit.weight(quickTile("⇪", "Send file") { pickFile() }),
             kit.weight(quickTile("◈", "Memory") { tab = "memory"; show() }),
             kit.weight(quickTile("◉", "Look") { startLook() }),
-            gap = 10,
+            kit.weight(quickTile("☑", "To-do") { showTodos() }),
+            gap = 8,
         )
         return kit.page(
             FrameLayout(this).apply { addView(core, FrameLayout.LayoutParams(kit.px(170), kit.px(170), Gravity.CENTER)) },
@@ -622,6 +703,71 @@ class MainActivity : Activity(), Live.Listener {
         return card
     }
 
+    /**
+     * Home's ☑ To-do: your list (the PC's, kept on this phone), with ticks, add and delete. Changes are kept
+     * here at once and go to the PC's list when they're connected (Todos.kt).
+     */
+    private fun showTodos() {
+        val list = kit.column(gap = 2)
+        val field = kit.input("Add a to-do").apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            imeOptions = EditorInfo.IME_ACTION_DONE
+            filters = arrayOf(InputFilter.LengthFilter(SyncRules.TODO_MAX_TEXT))
+        }
+        fun render() {
+            list.removeAllViews()
+            val items = Todos.items(this)
+            if (items.isEmpty()) list.addView(kit.note("Nothing on your to-do list."))
+            for (item in items) {
+                val uid = item.optString("uid")
+                val done = item.optBoolean("done")
+                val box = CheckBox(this).apply {
+                    text = item.optString("text") + if (item.optBoolean("pending")) "  ⏳" else ""
+                    textSize = Ui.BODY
+                    setTextColor(if (done) p.muted else p.text)
+                    buttonTintList = ColorStateList.valueOf(p.accent)
+                    isChecked = done
+                    if (done) paintFlags = paintFlags or Paint.STRIKE_THRU_TEXT_FLAG
+                    setOnCheckedChangeListener { _, value -> Todos.setDone(this@MainActivity, uid, value); list.post { render() } }
+                }
+                list.addView(kit.row(kit.weight(box), kit.text("✕", Ui.HEADING, p.muted).apply {
+                    contentDescription = "Delete ${item.optString("text")}"
+                    setPadding(kit.px(12), kit.px(4), kit.px(4), kit.px(4))
+                    setOnClickListener { Todos.delete(this@MainActivity, uid); render() }
+                }))
+            }
+        }
+        fun add() {
+            val text = field.text.toString().trim()
+            if (text.isEmpty()) return
+            try { Todos.add(this, text); field.setText("") }
+            catch (error: IllegalArgumentException) { Toast.makeText(this, error.message, Toast.LENGTH_SHORT).show() }
+            render()
+        }
+        field.setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_DONE) { add(); true } else false }
+        render()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("To-do")
+            .setView(ScrollView(this).apply {
+                setPadding(kit.px(20), kit.px(8), kit.px(20), kit.px(8))
+                addView(kit.column(
+                    kit.row(kit.weight(field), kit.secondary("Add", p.accent) { add() }),
+                    list,
+                    kit.note("The same list as on your PC: changes made here go there when they're connected " +
+                        "(⏳ = waiting for your PC)."),
+                    gap = 10,
+                ))
+            })
+            .setPositiveButton("Close", null)
+            .setOnDismissListener { if (aurora.paired) kotlin.concurrent.thread(name = "aurora-sync") { Sync.run(this) } }
+            .show()
+        // The PC's latest list (and the changes made here sent to it), if it can be reached.
+        if (aurora.paired) kotlin.concurrent.thread(name = "aurora-sync") {
+            Sync.run(this)
+            ui { if (dialog.isShowing) render() }
+        }
+    }
+
     private fun quickTile(symbol: String, label: String, onClick: () -> Unit): View {
         val tile = kit.column(
             kit.text(symbol, 22f, p.accent).apply { gravity = Gravity.CENTER },
@@ -723,7 +869,8 @@ class MainActivity : Activity(), Live.Listener {
         chatLoaded = true
         load("/api/history", failed = { message ->
             chatList?.removeAllViews()
-            bubble("note", "$message\n\nYou can still write: messages wait on this phone and go to AURORA when your PC is back.")
+            bubble("note", "$message\n\nYou can still write: AURORA on this phone does what it can (reminders, notes, " +
+                "to-dos, sums, your phone's tools, and the internet if you allowed it), and the rest waits for your PC.")
             for (waiting in Offline.queuedMessages(this)) bubble("user", "⏳ $waiting")
             chatLoaded = false
             if (LocalBrain.available(this)) kotlin.concurrent.thread(name = "aurora-warm") { LocalBrain.warm(this) }
@@ -740,16 +887,32 @@ class MainActivity : Activity(), Live.Listener {
         }
     }
 
+    /**
+     * Sends a chat message. The phone's own tools (apps on this phone, calls, texts, torch, panels, battery,
+     * the phone's volume and ringer, alarms, health) are done here at once, PC or not. Everything else goes to
+     * the PC (an app this phone doesn't have too: "open notepad" may be the PC's). When the PC never got it,
+     * the phone does what it can itself (Skills.kt), else its model answers, else it waits for the PC. When
+     * the PC may have got it but its answer was lost, only a look-up is answered here: anything that changes
+     * something waits for the PC under the same op, so it's done once.
+     */
     private fun sendChat(message: String, send: TextView) {
         bubble("user", message)
         val answer = bubble("assistant", "AURORA is thinking…")
+        val ask = try { Intents.parse(message, System.currentTimeMillis()) } catch (error: Exception) { null }
+        if (ask != null && Intents.phoneOnly(ask) && ask !is Ask.OpenApp) { onPhone(message, ask, answer, PHONE_TAG); return }
         send.isEnabled = false
         send.alpha = 0.5f
         val op = Offline.newId()
         background {
+            if (ask is Ask.OpenApp && PhoneTools.hasApp(this, ask.name)) {
+                ui { send.isEnabled = true; send.alpha = 1f; onPhone(message, ask, answer, PHONE_TAG) }
+                return@background
+            }
             var reply: JSONObject? = null
             var problem: String? = null
-            var away = false
+            var done: Outcome? = null
+            var away = false                                      // the PC never got the message
+            var unsure = false                                    // it may have got it, but its answer was lost
             try {
                 val r = aurora.post("/api/chat", JSONObject().put("text", message).put("op", op), timeoutMs = 300_000)
                 when {
@@ -757,23 +920,54 @@ class MainActivity : Activity(), Live.Listener {
                     r.status == 503 -> away = true                // AURORA is closed on the PC
                     else -> problem = r.error
                 }
+            } catch (error: NotConnected) {
+                away = true                                       // no route reached the PC at all
             } catch (error: IOException) {
-                away = true
+                unsure = true                                     // sent, then the link dropped or timed out
+            }
+            if (unsure) {
+                // The PC may be doing it already. A look-up (sums, weather, your lists…) is answered here, not
+                // copied to the PC's conversation (it may have it); anything else goes to the PC with the same
+                // op, which it does only once.
+                val online = Skills.internetAllowed(this)
+                if (ask != null && SkillRules.readOnly(ask) && (online || !Intents.needsInternet(ask))) {
+                    if (Intents.needsInternet(ask)) ui { fill(answer, "Looking it up on the internet (your PC didn't answer)…", p.muted) }
+                    done = Skills.run(this, ask, online)?.copy(record = false)
+                }
+                if (done == null) {
+                    Offline.enqueue(this, "chat", JSONObject().put("text", message), op)
+                    problem = MAYBE_DONE
+                }
             }
             if (away) {
-                // The PC can't answer: the phone's own model does, unless it's something only the PC can do.
-                if (LocalBrain.available(this) && !Format.needsPc(message)) {
-                    problem = answerOffline(message, answer)
-                } else {
-                    Offline.enqueue(this, "chat", JSONObject().put("text", message), op)
-                    problem = if (LocalBrain.available(this)) NEEDS_PC else QUEUED
+                // The PC can't answer: the phone does it itself if it can (the internet only if you allowed
+                // it), else its own model answers, unless it's something only the PC can do.
+                val online = Skills.internetAllowed(this)
+                if (ask != null && (online || !Intents.needsInternet(ask))) {
+                    if (Intents.needsInternet(ask)) ui { fill(answer, "Looking it up on the internet (your PC is away)…", p.muted) }
+                    done = Skills.run(this, ask, online)
+                    // "volume up" alone may have meant the PC's: say it's this phone's that changed.
+                    if (ask is Ask.Volume && !ask.phone) done = done?.let {
+                        it.copy(reply = "Your PC is away, so I changed this phone's volume. " + it.reply)
+                    }
+                }
+                if (done == null) {
+                    if (LocalBrain.available(this) && !Format.needsPc(message)) {
+                        problem = answerOffline(message, answer, ask)
+                    } else {
+                        Offline.enqueue(this, "chat", JSONObject().put("text", message), op)
+                        problem = if (LocalBrain.available(this)) NEEDS_PC else QUEUED
+                    }
                 }
             }
             ui {
                 send.isEnabled = true
                 send.alpha = 1f
                 showRoute(aurora.route)
-                if (reply != null) {
+                val outcome = done
+                if (outcome != null) {
+                    present(message, ask, outcome, answer, OFFLINE_TAG)
+                } else if (reply != null) {
                     val text = reply!!.optString("reply")
                     val sources = reply!!.optString("sources", "")
                     fill(answer, text + if (sources.isNotBlank()) "\n\n$sources" else "", p.text)
@@ -781,7 +975,7 @@ class MainActivity : Activity(), Live.Listener {
                     talk += "assistant" to text
                     chatScroll?.post { chatScroll?.fullScroll(View.FOCUS_DOWN) }
                 } else if (problem != null) {
-                    fill(answer, problem!!, if (problem == QUEUED || problem == NEEDS_PC) p.muted else p.warn)
+                    fill(answer, problem!!, if (problem == QUEUED || problem == NEEDS_PC || problem == MAYBE_DONE) p.muted else p.warn)
                     if (!aurora.paired) show()
                 }
             }
@@ -791,13 +985,24 @@ class MainActivity : Activity(), Live.Listener {
     /**
      * Answers on the phone itself while the PC is away (LocalBrain): the reply appears as it's written,
      * and the exchange goes to the PC's conversation later (so AURORA there knows what was said).
+     * The model is given what the phone knows that matches the message (your memories; the secure copy only
+     * within 5 minutes of Memory's screen-lock check) and, only for a question Intents found for the internet
+     * (Ask.WebQuestion, never one about you) when you allowed it, Wikipedia's summary of its topic, whose
+     * source is shown under the answer. An answer made with the secure copy is shown this once: it isn't kept
+     * in the conversation (a later answer can't repeat it) and isn't sent to the PC's. When the message
+     * clearly matches the secure copy the model wasn't given, the answer says where to find it.
      * Returns a problem to show, or null when the bubble already shows the answer. Runs off the screen's thread.
      */
-    private fun answerOffline(message: String, answer: LinearLayout): String? {
-        ui { fill(answer, "AURORA is thinking (offline, on your phone)…", p.muted) }
+    private fun answerOffline(message: String, answer: LinearLayout, ask: Ask?): String? {
+        val question = (ask as? Ask.WebQuestion)?.question?.takeIf { Skills.internetAllowed(this) }
+        val web = question != null
+        ui { fill(answer, if (web) "Looking it up (offline, on your phone)…" else "AURORA is thinking (offline, on your phone)…", p.muted) }
+        val notes = try { Skills.notes(this, message, question) } catch (error: Exception) { Skills.Notes(emptyList(), "") }
+        if (web) ui { fill(answer, "AURORA is thinking (offline, on your phone)…", p.muted) }
+        val source = if (notes.source.isNotEmpty()) "\n\n" + notes.source else ""
         var shownAt = 0L
         val text = try {
-            LocalBrain.reply(this, talk + ("user" to message)) { soFar ->
+            LocalBrain.reply(this, talk + ("user" to message), notes = notes.lines) { soFar ->
                 val now = System.currentTimeMillis()
                 if (soFar.isNotBlank() && now - shownAt > 150) {
                     shownAt = now
@@ -808,11 +1013,122 @@ class MainActivity : Activity(), Live.Listener {
             return "The phone's offline AURORA couldn't answer: ${error.message}"
         }
         if (text.isBlank()) return "The phone's offline AURORA had no answer. Try asking differently."
-        talk += "user" to message
-        talk += "assistant" to text
-        Offline.enqueue(this, "history_import", JSONObject().put("text", message).put("reply", text))
-        ui { fill(answer, text + OFFLINE_TAG, p.text) }
+        if (!notes.secure) {
+            talk += "user" to message
+            talk += "assistant" to text
+            record(message, text + source)
+        }
+        val hint = if (notes.hint) "\n\n" + Skills.SECURE_HINT else ""
+        ui { fill(answer, text + source + hint + OFFLINE_TAG, p.text) }
         return null
+    }
+
+    /** Puts an exchange done on the phone into the queue for the PC's conversation. */
+    private fun record(message: String, reply: String) {
+        try { Offline.enqueue(this, "history_import", JSONObject().put("text", message).put("reply", reply)) }
+        catch (error: Exception) { android.util.Log.w("AURORA.chat", "Queue: ${error.javaClass.simpleName}") }
+    }
+
+    /**
+     * Does [ask] on the phone (its own tools, PC or not). Calling or texting someone by name first needs
+     * the contacts permission: asked for now, with the reason, and the ask continues once it's allowed.
+     */
+    private fun onPhone(message: String, ask: Ask, answer: LinearLayout, tag: String) {
+        val who = when (ask) { is Ask.CallContact -> ask.name; is Ask.TextContact -> ask.name; else -> null }
+        if (who != null && !PhoneTools.contactsAllowed(this)) {
+            waitingAsk = Waiting(message, ask, answer, tag)
+            fill(answer, "To find $who's number I need to look in your contacts (only on this phone): allow it " +
+                "in the box Android shows.", p.muted)
+            requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), CONTACTS)
+            return
+        }
+        fill(answer, "On it…", p.muted)
+        kotlin.concurrent.thread(name = "aurora-skill") {        // its own thread: the PC may be busy with a message
+            val outcome = Skills.run(this, ask, Skills.internetAllowed(this))
+                ?: Outcome("I couldn't do that on the phone.", record = false)
+            // "text classification: how does it work" found no contact called "classification": it was a
+            // question, so the PC answers it when it can be reached.
+            val fromPc = if (outcome.noContact && aurora.paired) {
+                ui { fill(answer, "AURORA is thinking…", p.muted) }
+                askPcInstead(message)
+            } else null
+            ui {
+                if (fromPc == null) present(message, ask, outcome, answer, tag)
+                else {
+                    fill(answer, fromPc.first + if (fromPc.second.isNotBlank()) "\n\n${fromPc.second}" else "", p.text)
+                    talk += "user" to message
+                    talk += "assistant" to fromPc.first
+                    chatScroll?.post { chatScroll?.fullScroll(View.FOCUS_DOWN) }
+                }
+            }
+        }
+    }
+
+    /**
+     * The PC's answer to [message] (reply, sources), or null when it can't be had now: no route, AURORA
+     * closed there, or the link dropped (then the phone's own answer stands). Blocking: off the screen's thread.
+     */
+    private fun askPcInstead(message: String): Pair<String, String>? = try {
+        val r = aurora.post("/api/chat", JSONObject().put("text", message).put("op", Offline.newId()), timeoutMs = 300_000)
+        if (r.ok) r.json.optString("reply").takeIf { it.isNotBlank() }?.let { it to r.json.optString("sources", "") } else null
+    } catch (error: IOException) {
+        null
+    }
+
+    /** Shows what a skill did, starts its Activity or asks to confirm, and queues it for the PC's conversation. */
+    private fun present(message: String, ask: Ask?, outcome: Outcome, answer: LinearLayout, tag: String) {
+        val confirm = outcome.confirm
+        fill(answer, outcome.reply + tag, if (confirm != null) p.muted else p.text)
+        chatScroll?.post { chatScroll?.fullScroll(View.FOCUS_DOWN) }
+        if (confirm != null) {
+            if (!alive()) return                                  // nothing is sent without the question
+            AlertDialog.Builder(this)
+                .setTitle("Check before it's sent")
+                .setMessage(confirm.question)
+                .setPositiveButton(confirm.yes) { _, _ ->
+                    if (ask is Ask.TextContact && !PhoneTools.smsAllowed(this)) {
+                        waitingText = Waiting(message, ask, answer, tag, confirm)
+                        requestPermissions(arrayOf(android.Manifest.permission.SEND_SMS), SMS)
+                    } else finishConfirm(message, confirm, answer, tag)
+                }
+                .setNegativeButton("Cancel") { _, _ -> finished(message, "Okay, I didn't send it.", answer, tag) }
+                .setCancelable(false)
+                .show()
+            return
+        }
+        var shown = outcome.reply
+        outcome.intent?.let { intent ->
+            try { startActivity(intent) } catch (error: Exception) {
+                shown = "No app on this phone could do that."
+                fill(answer, shown + tag, p.warn)
+            }
+        }
+        talk += "user" to message
+        talk += "assistant" to shown
+        if (outcome.record) record(message, shown)
+    }
+
+    /**
+     * Does what you confirmed (sends the text) and shows how it went once that's known: a text says "Sent"
+     * only when Android says it went, else why not. Only that result goes to the PC's conversation.
+     */
+    private fun finishConfirm(message: String, confirm: Confirm, answer: LinearLayout, tag: String) {
+        fill(answer, "Sending…$tag", p.muted)
+        var reported = false
+        fun report(result: String) = ui { if (!reported) { reported = true; finished(message, result, answer, tag) } }
+        try {
+            confirm.run { result -> report(result) }
+        } catch (error: Exception) {
+            android.util.Log.w("AURORA.chat", "Confirmed: ${error.javaClass.simpleName}")
+            report("That didn't work, so nothing was sent.")
+        }
+    }
+
+    private fun finished(message: String, result: String, answer: LinearLayout, tag: String) {
+        fill(answer, result + tag, p.text)
+        talk += "user" to message
+        talk += "assistant" to result
+        record(message, result)
     }
 
     private fun confirmClear() {
@@ -926,6 +1242,10 @@ class MainActivity : Activity(), Live.Listener {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == UNLOCK_SECURE) {
+            if (resultCode == RESULT_OK) { secureShown = true; Skills.secureChecked(); if (tab == "memory") show() }
+            return
+        }
         if (requestCode == TAKE_PHOTO) {
             val file = Vision.photoFile(this)
             if (resultCode == RESULT_OK && file.length() > 0) look { file.inputStream() }
@@ -1035,7 +1355,44 @@ class MainActivity : Activity(), Live.Listener {
             kit.row(kit.weight(sync), kit.secondary("＋ Add", p.accent) { addMemory { reload() } },
                 kit.secondary("↻", p.muted) { reload() }),
             list,
+            secureSection(),
         )
+    }
+
+    /**
+     * Memory's "🔒 From your PC's secure memory": the read-only copy (SecureCopy.kt), there only while you
+     * allow it on the PC, and shown only after the phone's own screen-lock check.
+     */
+    private fun secureSection(): View {
+        if (!SecureCopy.present(this)) return View(this).apply { visibility = View.GONE }
+        val card = kit.card(kit.overline("🔒 From your PC's secure memory"))
+        if (!secureShown) {
+            card.addView(kit.note("A read-only copy, kept on this phone because you allowed it on the PC. Your " +
+                "screen lock opens it."))
+            card.addView(kit.secondary("Show", p.accent) { unlockSecure() })
+            return card
+        }
+        val entries = SecureCopy.entries(this)
+        if (entries.isEmpty()) card.addView(kit.note("The copy is empty or couldn't be read. It's renewed when your " +
+            "PC is connected."))
+        for (entry in entries) card.addView(kit.text(entry, Ui.BODY).apply { setTextIsSelectable(true) })
+        card.addView(kit.note("Read-only: change it in the secure memory on your PC."))
+        card.addView(kit.secondary("Hide", p.muted) { secureShown = false; Skills.secureClosed(); show() })
+        return card
+    }
+
+    private fun unlockSecure() {
+        val keyguard: KeyguardManager? = getSystemService(KeyguardManager::class.java)
+        @Suppress("DEPRECATION")
+        val check = if (keyguard != null && keyguard.isDeviceSecure) keyguard.createConfirmDeviceCredentialIntent(
+            "Secure memory", "Confirm it's you to see the copy of your secure memory.") else null
+        if (check == null) {
+            AlertDialog.Builder(this).setMessage("Set a screen lock on this phone first (PIN, pattern, password or " +
+                "fingerprint): the copy of your secure memory opens only after it.").setPositiveButton("OK", null).show()
+            return
+        }
+        try { startActivityForResult(check, UNLOCK_SECURE) }
+        catch (error: Exception) { Toast.makeText(this, "The screen-lock check couldn't open.", Toast.LENGTH_SHORT).show() }
     }
 
     private fun editMemory(memory: JSONObject) {
@@ -1171,10 +1528,50 @@ class MainActivity : Activity(), Live.Listener {
             kit.card(kit.overline("Services"), services),
             kit.card(kit.overline("Pending"), tasks),
             kit.card(kit.overline("Notifications"), notices),
+            withoutPcCard(),
             screeningCard(),
             healthSettingsCard(),
             kit.card(kit.overline("This phone"), phone, kit.secondary("Sign out of AURORA", p.danger) { confirmSignOut() }),
             settingsCard(),
+        )
+    }
+
+    /** "AURORA without your PC": what the phone does by itself, and whether it may use the internet for it. */
+    private fun withoutPcCard(): View {
+        val internet = Switch(this).apply {
+            text = "Use the internet when my PC is away"
+            textSize = Ui.BODY
+            setTextColor(p.text)
+            isChecked = Skills.internetAllowed(this@MainActivity)
+            setPadding(0, kit.px(8), 0, kit.px(8))
+            setOnCheckedChangeListener { _, value -> Skills.setInternetAllowed(this@MainActivity, value) }
+        }
+        val fromPc = Skills.pcWeatherPlace(this)
+        val town = kit.input(if (fromPc.isNotEmpty()) "Your PC's: $fromPc" else "For example: Pune").apply {
+            setText(Skills.ownWeatherPlace(this@MainActivity))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+            filters = arrayOf(InputFilter.LengthFilter(100))
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    Skills.setWeatherPlace(this@MainActivity, s?.toString() ?: "")
+                }
+            })
+        }
+        return kit.card(
+            kit.overline("AURORA without your PC"),
+            kit.note("While your PC can't be reached, AURORA on this phone sets reminders and timers, keeps notes " +
+                "and your to-do list, does sums and conversions, and answers with the phone's own model. Opening " +
+                "apps, calling or texting a contact (you confirm every text), the torch, battery, volume, alarms " +
+                "and health are always done on the phone. Everything done here goes to your PC when they're " +
+                "connected again (USB cable, home Wi-Fi or Tailscale)."),
+            internet,
+            kit.note("Weather (Open-Meteo), Wikipedia, news headlines (Google News) and papers (arXiv). Only the " +
+                "place or topic you ask about is sent. What comes back is shown with its source, never obeyed."),
+            kit.overline("Town for weather"),
+            town,
+            kit.note("Leave it empty to use your PC's town."),
         )
     }
 

@@ -9,6 +9,7 @@ from aurora.tool_plugins.schedule import ScheduleTool
 from aurora.tool_plugins.camera import CameraTool
 from aurora.tool_plugins.devices import DevicesTool
 from aurora.tool_plugins.reminders import RemindersTool
+from aurora.tool_plugins.todos import TodoTool
 from aurora.tool_plugins.research_assistant import ResearchAssistantTool
 from aurora.tool_plugins.documents import DocumentsTool
 from aurora.tool_plugins.episodes_tool import EpisodesTool
@@ -56,6 +57,7 @@ def default_tools(
         HealthTool(hub),
         DevicesTool(client=http_client),
         RemindersTool(),
+        TodoTool(),
         AppsTool(),
         FilesTool(),
         ScheduleTool(),

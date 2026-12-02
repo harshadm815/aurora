@@ -19,13 +19,15 @@ import kotlin.concurrent.thread
 
 /**
  * The reminder screen: opens over the lock screen and turns the screen on when a reminder is due
- * (a full-screen notification). Done, or "In 10 minutes" (asks AURORA to remind you again).
+ * (a full-screen notification). Done, or "In 10 minutes" (asks AURORA to remind you again, or, with the
+ * PC away, sets it on the phone).
  * Unlocking isn't needed for either; nothing else of the app is shown while locked.
  */
 class ReminderActivity : Activity() {
     companion object {
         const val TEXT = "text"
         const val NOTIFICATION = "notification"
+        private const val SNOOZE_MS = 10 * 60 * 1000L
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -100,16 +102,32 @@ class ReminderActivity : Activity() {
             val problem = try {
                 val reply = Aurora.get(this).post("/api/chat", JSONObject().put("text", Protocol.snooze(reminder)),
                     timeoutMs = 120_000)
-                if (reply.ok) null else reply.error
+                when {
+                    reply.ok -> null
+                    reply.status == 503 -> { snoozeHere(reminder); null }     // AURORA is closed on the PC
+                    else -> reply.error
+                }
             } catch (error: IOException) {
-                // The PC is away: AURORA sets it when it's back (it may then be a little late).
-                Offline.enqueue(this, "chat", JSONObject().put("text", Protocol.snooze(reminder)))
+                snoozeHere(reminder)                                           // the PC is away
                 null
             }
             runOnUiThread {
                 if (problem == null) finishReminder()
                 else { status.text = problem; button.isEnabled = true }
             }
+        }
+    }
+
+    /**
+     * The PC can't take the snooze: the phone rings it again itself in 10 minutes (and tells the PC when
+     * it's back). Only if that can't be done does it wait for the PC as a message.
+     */
+    private fun snoozeHere(reminder: String) {
+        try {
+            Alarms.addLocal(this, reminder.ifBlank { "Reminder" }, System.currentTimeMillis() + SNOOZE_MS)
+        } catch (error: Exception) {
+            android.util.Log.w("AURORA.reminder", "Snooze: ${error.javaClass.simpleName}")
+            Offline.enqueue(this, "chat", JSONObject().put("text", Protocol.snooze(reminder)))
         }
     }
 

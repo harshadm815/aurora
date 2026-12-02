@@ -68,7 +68,7 @@ def test_aurora_can_read_but_has_no_way_to_write():
     reader = VaultReader()
     assert reader.context_lines() == ["My daughter's birthday is 12 March"]
     public = {name for name, _ in inspect.getmembers(reader) if not name.startswith("_")}
-    assert public == {"entries", "context_lines"}                 # nothing that writes
+    assert public == {"entries", "context_lines", "phone_copy", "phone_entries"}   # nothing that writes
     entry = reader.entries()[0]
     with pytest.raises(Exception):
         entry.text = "changed"                                     # frozen copies
@@ -183,3 +183,78 @@ def test_the_secure_memory_reaches_answers_even_with_learning_off(memory, fake_p
     assert not engine.auto_memory_enabled
     engine.process_message("what medicine is safe for a sore throat?")
     assert "penicillin" in str(fake_provider.calls[-1])
+
+
+# --- A read-only copy on the phone (0.64.0) -----------------------------------------------------
+
+def test_only_you_unlocked_can_allow_a_phone_copy():
+    clock = Clock()
+    vault = Vault(clock=clock)
+    session = vault.set_pin("4821")
+    session.add("My blood group is O+")
+    reader = VaultReader()
+    assert not reader.phone_copy() and not session.phone_copy()        # off until you switch it on
+    session.set_phone_copy(True)
+    assert reader.phone_copy() and session.phone_copy()
+    assert not hasattr(reader, "set_phone_copy")                       # AURORA's side can't change it
+    session.lock()
+    with pytest.raises(VaultError, match="Locked"):
+        session.set_phone_copy(False)
+    assert VaultReader().phone_copy()
+    vault.unlock("4821").set_phone_copy(False)
+    assert not reader.phone_copy()
+
+
+def test_the_phone_copy_flag_is_kept_encrypted_and_goes_with_an_erase():
+    from aurora.config import settings
+    vault = Vault()
+    vault.set_pin("4821").set_phone_copy(True)
+    assert b"phone_copy" not in settings.VAULT_FILE.read_bytes()
+    vault.erase()
+    assert not VaultReader().phone_copy()
+
+
+def test_an_unreadable_file_means_no_phone_copy():
+    from aurora.config import settings
+    Vault().set_pin("4821").set_phone_copy(True)
+    settings.VAULT_FILE.write_bytes(b"not decryptable")
+    assert not VaultReader().phone_copy() and VaultReader().entries() == ()
+
+
+def test_the_phone_is_told_when_the_file_cant_be_read_not_that_the_copy_is_off():
+    # A file McAfee holds for a moment mustn't make the phone delete its copy: "couldn't read" isn't "off".
+    from aurora.config import settings
+    session = Vault().set_pin("4821")
+    session.add("My blood group is O+")
+    reader = VaultReader()
+    assert reader.phone_entries() is None                               # off: the phone deletes its copy
+    session.set_phone_copy(True)
+    assert [e.text for e in reader.phone_entries()] == ["My blood group is O+"]
+    good = settings.VAULT_FILE.read_bytes()
+    settings.VAULT_FILE.write_bytes(b"not decryptable")
+    fresh = VaultReader()
+    assert fresh.entries() == ()                                        # AURORA's answers: just nothing
+    with pytest.raises(VaultError):
+        fresh.phone_entries()                                           # even after a failed read was kept
+    settings.VAULT_FILE.write_bytes(good)
+    vault_module._generation += 1
+    assert [e.text for e in fresh.phone_entries()] == ["My blood group is O+"]
+
+
+def test_the_panel_offers_the_phone_copy_only_while_unlocked(qapp):
+    from aurora.interface.vault_panel import VaultPanel
+    Vault().set_pin("4821").add("secret thing")
+    panel = VaultPanel()
+    assert panel.phone_copy.isHidden()
+    panel.session = Vault().unlock("4821")
+    panel.refresh()
+    assert not panel.phone_copy.isHidden() and not panel.phone_copy.isChecked()
+    panel.phone_copy.setChecked(True)                                  # you tick it
+    assert VaultReader().phone_copy()
+    panel.lock()
+    assert panel.phone_copy.isHidden()
+    panel.session = Vault().unlock("4821")
+    panel.refresh()
+    assert panel.phone_copy.isChecked()
+    panel.phone_copy.setChecked(False)
+    assert not VaultReader().phone_copy()

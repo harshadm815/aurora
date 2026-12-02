@@ -20,8 +20,8 @@ android {
         // 26: Android 8, the first with self-managed calls (ConnectionService) for the Calling Agent.
         minSdk = 26
         targetSdk = 34
-        versionCode = 16
-        versionName = "0.15.0"
+        versionCode = 17
+        versionName = "0.16.0"
         ndk { abiFilters += "arm64-v8a" }                  // the phone's processor; keeps the app small
         if (llamaDir != null) {
             externalNativeBuild {
@@ -68,4 +68,6 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.1")
     implementation("com.google.mlkit:text-recognition-devanagari:16.0.1")
     testImplementation("junit:junit:4.13.2")
+    // The real org.json for JVM unit tests (Android's own is only a stub there).
+    testImplementation("org.json:json:20231013")
 }

@@ -26,6 +26,7 @@ DESCRIPTIONS = {
     "Health": "Heart rate and SpO2 (informational, separate permission)",
     "Devices": "Switches configured devices, only after you confirm",
     "Reminders": "Reminders and timers, kept if AURORA closes (missed ones are reported)",
+    "To-do": "Your to-do list, shared with the phone: \"add milk to my to-do list\", \"mark milk as done\"",
     "Apps": "Opens programs from the APPS list; closes only what it opened (asks first)",
     "Files": "Tidies allowed folders by type or month: previewed, confirmed, undoable",
     "Schedule": "Tasks you approved once that run at set times (reminders, routines, sensors, devices)",

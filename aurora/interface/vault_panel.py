@@ -1,6 +1,7 @@
 """
 The secure memory on the Memory page: locked until you enter your PIN; then you see, add, edit and
 delete entries (AURORA only reads them). Locks again after 5 minutes without use, or when you leave the page.
+While unlocked you can also choose to keep a read-only copy on your phone (for AURORA there while the PC is away).
 """
 
 from __future__ import annotations
@@ -9,7 +10,7 @@ from datetime import datetime
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
+    QCheckBox, QHBoxLayout, QInputDialog, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
 )
 
 from aurora.interface.components.widgets import Panel, label
@@ -46,6 +47,13 @@ class VaultPanel(Panel):
             row.addWidget(button)
         row.addStretch(1)
         self.add_layout(row)
+        self.phone_copy = QCheckBox("Keep a read-only copy on my phone")
+        self.phone_copy.setToolTip("The phone gets a copy the next time it connects, keeps it encrypted, and shows it "
+                                   "only after your phone's screen lock. AURORA on the phone may read it but can't "
+                                   "change it. Switch this off and the phone deletes its copy when it next connects.")
+        self.phone_copy.toggled.connect(self._phone_copy_changed)
+        self.phone_copy.setVisible(False)                 # shown only while unlocked
+        self.add(self.phone_copy)
         self.add(label("AURORA reads these and uses them in its answers, but it has no way to change them: not in "
                        "Chat, not by learning, not through self-development. Encrypted for your Windows account.",
                        "Faint", wrap=True))
@@ -90,6 +98,16 @@ class VaultPanel(Panel):
         self.unlock_button.setVisible(not self.unlocked)
         for button in (self.add_button, self.edit_button, self.delete_button, self.lock_button, self.pin_button):
             button.setVisible(self.unlocked)
+        on = False
+        if self.unlocked:
+            try:
+                on = self.session.phone_copy()
+            except VaultError:
+                on = False
+        self.phone_copy.blockSignals(True)
+        self.phone_copy.setChecked(on)
+        self.phone_copy.blockSignals(False)
+        self.phone_copy.setVisible(self.unlocked)
         self.forgot_button.setVisible(has_pin and not self.unlocked)
 
     def lock(self):
@@ -158,6 +176,12 @@ class VaultPanel(Panel):
             return
         if QMessageBox.question(self, "Delete", "Delete this entry from your secure memory?") == QMessageBox.Yes:
             self._act(lambda: self.session.delete(entry_id))
+
+    def _phone_copy_changed(self, on: bool):
+        if not self.unlocked:
+            self.refresh()
+            return
+        self._act(lambda: self.session.set_phone_copy(on))
 
     def _change_pin(self):
         first = self._pin("Change PIN", "New PIN (4 or more characters):")

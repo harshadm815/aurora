@@ -30,6 +30,28 @@
         android:name="android.permission.PACKAGE_USAGE_STATS"
         xmlns:tools="http://schemas.android.com/tools"
         tools:ignore="ProtectedPermissions" />
+    <!-- "Wake me up at 6:30": the alarm is set in your clock app (Skills.kt / PhoneTools.kt). Calling a
+         contact needs no permission: the dialler opens with the number and you press call. -->
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+    <!-- Reminders and timers you set on the phone while your PC is away ring on time (Alarms.kt): Android
+         13+ gives exact alarms to reminder apps; on Android 12 the older permission does it. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <!-- "Put my phone on silent": full silence needs "Do Not Disturb access", which you can give AURORA in
+         Android's settings only because it asks for this (PhoneTools.ringer opens that page). -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+
+    <!-- "Open WhatsApp": AURORA on the phone may see which apps are in your app drawer (only their names,
+         to open the one you asked for), and whether a clock app can take an alarm. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.SET_ALARM" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"

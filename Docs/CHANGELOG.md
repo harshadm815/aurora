@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.64.0 and phone app 0.16.0: AURORA on your phone without your PC (2026-12-02)
+
+### Added
+- **The phone does PC jobs itself when the PC can't be reached:** reminders and timers (it rings them),
+  to-dos, memories and notes, exact maths, conversions and dates, and the internet (weather, news,
+  Wikipedia, arXiv over the phone's own data; Control → "AURORA without your PC").
+- **Phone tools, connected or not:** open apps, call (the dialer opens), text (after you confirm), torch,
+  Wi-Fi/Bluetooth panels, battery, volume and silent, wake-up alarms, steps and sleep.
+- **A to-do list** on the PC (Chat, Knowledge Centre → To-do) and the phone (☑ To-do), kept in step.
+- **Two-way sync** over the cable, home Wi-Fi or Tailscale: offline chats, calls, reminders, to-dos,
+  memories, call notes and transcripts, and 30 days of health go to the PC; memories, reminders, to-dos and
+  (only if you tick it while unlocked) a read-only, encrypted copy of your secure memory come to the phone.
+- See `Docs/PHONE_ON_ITS_OWN.md`. Reviewed independently; 32 findings fixed and checked again.
+
 ## 0.63.0 and phone app 0.15.0: Secure memory, emotions, Look (2026-11-23)
 
 ### Added

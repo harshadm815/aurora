@@ -8,7 +8,8 @@ import java.security.SecureRandom
 
 /**
  * What the phone keeps so AURORA is useful while the PC is away (in the app's private storage; backups
- * are off): a copy of the memories, the upcoming reminders, and the queue of things done offline that
+ * are off): a copy of the memories, the upcoming reminders (reminders and to-dos made on the phone live in
+ * Alarms.kt and Todos.kt, in files written here), and the queue of things done offline that
  * go to the PC, in order, when it's back (Sync.kt). Each queued change has a random id, so the PC
  * applies it once even if it's sent twice.
  */
@@ -19,12 +20,15 @@ object Offline {
 
     private fun file(context: Context, name: String) = File(context.filesDir, "offline-$name.json")
 
-    private fun read(context: Context, name: String): JSONObject = synchronized(lock) {
+    /** Runs [block] under the stores' lock, so a read-change-write of any store is never interleaved. */
+    internal fun <T> locked(block: () -> T): T = synchronized(lock, block)
+
+    internal fun read(context: Context, name: String): JSONObject = synchronized(lock) {
         val f = file(context, name)
         if (!f.exists()) JSONObject() else try { JSONObject(f.readText()) } catch (e: Exception) { JSONObject() }
     }
 
-    private fun write(context: Context, name: String, value: JSONObject) = synchronized(lock) {
+    internal fun write(context: Context, name: String, value: JSONObject) = synchronized(lock) {
         val f = file(context, name)
         val temp = File(f.path + ".tmp")
         temp.writeText(value.toString())
@@ -41,19 +45,53 @@ object Offline {
         return (0 until items.length()).map { items.getJSONObject(it) }
     }
 
-    /** Adds a change: [kind] is "chat", "memory_add", "memory_edit" or "memory_delete"; [body] is what the PC gets. */
+    /**
+     * Adds a change: [kind] is "chat", "memory_add", "memory_edit", "memory_delete", "history_import",
+     * "reminder_add", "todo_add", "todo_done", "todo_delete" or "upload" (a file: name and text); [body]
+     * is what the PC gets.
+     *
+     * Past [MAX_QUEUE] items, only the oldest conversation copies ("history_import") make room. Nothing
+     * that changes your data is ever dropped: if the queue is still longer, it keeps everything and you're
+     * told (Sync.problem) that the PC should be reached soon.
+     */
     fun enqueue(context: Context, kind: String, body: JSONObject, op: String = newId()): JSONObject = synchronized(lock) {
         val item = JSONObject().put("op", op).put("kind", kind).put("time", System.currentTimeMillis() / 1000.0)
             .put("body", body)
-        val items = queue(context).toMutableList()
-        items += item
-        while (items.size > MAX_QUEUE) items.removeAt(0)
-        write(context, "queue", JSONObject().put("items", JSONArray(items)))
+        val items = queue(context) + item
+        val trim = SyncRules.trimQueue(items.map { it.optString("kind") }, MAX_QUEUE)
+        val kept = if (trim.drop.isEmpty()) items else items.filterIndexed { i, _ -> i !in trim.drop }
+        write(context, "queue", JSONObject().put("items", JSONArray(kept)))
+        if (trim.over) {
+            Sync.problem = "Your phone is keeping ${kept.size} changes for your PC (more than $MAX_QUEUE). " +
+                "None of them are dropped; connect to your PC soon so they reach it."
+        }
         item
     }
 
     fun remove(context: Context, op: String) = synchronized(lock) {
         write(context, "queue", JSONObject().put("items", JSONArray(queue(context).filter { it.optString("op") != op })))
+    }
+
+    /**
+     * Counts one more passing failure (a 5xx answer) in a row for queued change [op], kept with the item,
+     * and returns the count (0 if it's no longer queued).
+     */
+    fun failedAgain(context: Context, op: String): Int = synchronized(lock) {
+        var count = 0
+        val items = queue(context)
+        for (item in items) if (item.optString("op") == op) { count = item.optInt("fails", 0) + 1; item.put("fails", count) }
+        if (count > 0) write(context, "queue", JSONObject().put("items", JSONArray(items)))
+        count
+    }
+
+    /** Sets [key] of queued change [op] to [value] ("fails" to 0 when it got another answer, "kept"). */
+    fun mark(context: Context, op: String, key: String, value: Any) {
+        synchronized(lock) {
+            val items = queue(context)
+            val item = items.firstOrNull { it.optString("op") == op } ?: return
+            item.put(key, value)
+            write(context, "queue", JSONObject().put("items", JSONArray(items)))
+        }
     }
 
     fun queuedMessages(context: Context): List<String> =
@@ -82,6 +120,19 @@ object Offline {
             result.put(m)
         }
         write(context, "memories", read(context, "memories").put("items", result))
+    }
+
+    /**
+     * Puts back the memory changes still waiting in the queue after the PC's copy replaced the phone's
+     * (when a change is held back, say for an older PC), so they don't vanish from the screen meanwhile.
+     */
+    fun reapplyQueuedMemories(context: Context) = synchronized(lock) {
+        for (item in queue(context)) {
+            val kind = item.optString("kind")
+            if (kind != "memory_add" && kind != "memory_edit" && kind != "memory_delete") continue
+            val body = item.optJSONObject("body") ?: continue
+            changeMemory(context, kind, body.optInt("id"), body.optString("value"))
+        }
     }
 
     // ------------------------------------------------------------------ reminders

@@ -43,8 +43,9 @@ class MobileBridge:
         if not done.wait(self.timeout):
             raise TimeoutError("AURORA took too long to answer.")
         if "error" in outcome:
-            return {"reply": f"Something went wrong: {outcome['error']}", "needs_confirmation": False,
-                    "sources": ""}
+            # Not an answer (AURORA is paused, or its model failed): the phone keeps the message and tries
+            # again later, instead of a queued request counting as done when it never ran.
+            raise RuntimeError(outcome["error"])
         return outcome
 
     def pending(self) -> bool:
@@ -194,6 +195,76 @@ class MobileBridge:
             self.backend.remote_exchange.emit(f"{device}, offline", text, reply)
 
         self.backend.on_gui(add)
+
+    # --- What the phone did while the PC was away, and what it keeps for next time -------------------
+
+    def add_reminder(self, text: str, due: datetime) -> dict:
+        """A reminder made on the phone while the PC was away. From now on the PC keeps it (and rings the
+        phone when it's due). One already past or too far ahead is skipped, not refused: the phone rang it
+        itself or keeps it. Returns {"id"} or {"skipped": "past"|"too_far"}; ValueError if 20 are set."""
+        tool = self.backend.tool("Reminders")
+        if tool is None:
+            raise RuntimeError("AURORA is still starting.")
+        from aurora.tools.untrusted import one_line
+        scheduler = tool.scheduler
+        text = one_line(text)[:500] or "Time's up."
+        due = due.replace(second=0, microsecond=0)
+        now = scheduler.clock()
+        if due <= now:
+            return {"skipped": "past"}
+        if (due - now).total_seconds() > settings.REMINDER_MAX_HOURS * 3600:
+            return {"skipped": "too_far"}
+        for reminder in scheduler.pending():
+            if reminder.text == text and reminder.due.replace(second=0) == due:
+                return {"id": reminder.id}            # already here (sent twice under different ids)
+        return {"id": scheduler.add(text, due).id}
+
+    def find_reminder(self, text: str, due: str) -> int | None:
+        """The id of a pending reminder with this text and due ("YYYY-MM-DDTHH:MM"), as add_reminder keeps
+        it; None if none (a retry of one whose reply was lost learns its id this way)."""
+        from aurora.tools.untrusted import one_line
+        text = one_line(text)[:500] or "Time's up."
+        for reminder in self.reminders():
+            if reminder["text"] == text and reminder["due"] == due:
+                return reminder["id"]
+        return None
+
+    def _todos(self):
+        tool = self.backend.tool("To-do") if self.backend is not None else None
+        if tool is not None:
+            return tool.store
+        from aurora.automation.todos import TodoStore
+        return TodoStore()
+
+    def todos(self) -> list[dict]:
+        return [{"uid": t["uid"], "text": t["text"], "done": t["done"], "updated": t["updated"]}
+                for t in self._todos().items()]
+
+    def todo_generation(self) -> str:
+        return self._todos().generation()
+
+    def add_todo(self, text: str, uid: str | None = None, changed_at: float | None = None) -> dict:
+        return self._todos().add(text, uid, changed_at)
+
+    def todo_done(self, uid: str, done: bool, changed_at: float | None = None) -> bool | str:
+        return self._todos().set_done(uid, done, changed_at)
+
+    def delete_todo(self, uid: str, changed_at: float | None = None) -> bool | str:
+        return self._todos().delete(uid, changed_at)
+
+    def vault_copy(self) -> dict:
+        """Your secure memory for the phone, read-only, only if you switched "Keep a read-only copy on my
+        phone" on while it was unlocked. Otherwise nothing (and the phone deletes any copy it has).
+        Raises VaultError if the file can't be read just now (the phone then keeps its copy)."""
+        from aurora.memory.vault import VaultReader
+        entries = VaultReader().phone_entries()
+        if entries is None:
+            return {"on": False, "entries": []}
+        return {"on": True, "entries": [{"id": e.id, "text": e.text, "updated": e.updated} for e in entries]}
+
+    def phone_setup(self) -> dict:
+        """What the phone needs to answer on its own: the contact Wikipedia asks for, and your town for weather."""
+        return {"research_contact": settings.RESEARCH_CONTACT or "", "weather_place": settings.DEFAULT_LOCATION or ""}
 
     def clear_conversation(self) -> None:
         self.backend.on_gui(lambda _: self.backend.clear_conversation())

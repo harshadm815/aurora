@@ -397,16 +397,35 @@ class CallActivity : Activity(), Calls.Listener {
         status.text = "Saving…"
         thread(name = "aurora-save-memory") {
             var saved = 0
+            var queued = 0
             var problem: String? = null
+            var away = false
             for (value in chosen) {
-                try {
-                    val reply = Aurora.get(this).post("/api/memories", JSONObject().put("value", value))
-                    if (reply.ok) saved++ else { problem = reply.error; break }
-                } catch (error: IOException) { problem = error.message; break }
+                val op = Offline.newId()                   // the same id if it's queued, so it's saved once
+                val body = JSONObject().put("value", value).put("op", op)
+                if (!away) {
+                    try {
+                        val reply = Aurora.get(this).post("/api/memories", body)
+                        if (reply.ok) { saved++; continue }
+                        if (reply.status != 503) { problem = reply.error; break }
+                    } catch (error: IOException) { /* the PC is away: queued below */ }
+                    away = true
+                }
+                // The PC is away (or AURORA is closed): it gets this when it's back, and the phone's copy
+                // of your memories shows it now.
+                Offline.enqueue(this, "memory_add", JSONObject().put("value", value), op)
+                Offline.changeMemory(this, "memory_add", 0, value)
+                queued++
+            }
+            val message = when {
+                problem != null -> problem
+                queued == 0 -> "Saved $saved to AURORA's memory."
+                saved == 0 -> "Saved $queued on the phone. They go to AURORA's memory when your PC is back."
+                else -> "Saved $saved to AURORA's memory; $queued more go when your PC is back."
             }
             runOnUiThread {
                 status.setTextColor(if (problem == null) p.ok else p.warn)
-                status.text = problem ?: "Saved $saved to AURORA's memory."
+                status.text = message
                 if (problem == null) picks.forEach { if (it.first.isChecked) it.first.isEnabled = false }
             }
         }
@@ -416,15 +435,29 @@ class CallActivity : Activity(), Calls.Listener {
         val stamp = SimpleDateFormat("yyyy-MM-dd HHmm", Locale.getDefault()).format(Date())
         val bytes = summary.text("AURORA call, $stamp").toByteArray(Charsets.UTF_8)
         status.text = "Saving…"
+        val name = "AURORA call $stamp.txt"
         thread(name = "aurora-save-transcript") {
             val message = try {
                 val open = { ByteArrayInputStream(bytes) }
                 val (sha, size) = Files.checksum(open)
-                val reply = Aurora.get(this).upload("AURORA call $stamp.txt", size, sha, open)
-                if (reply.ok) "Saved on the PC in Documents › From phone as ${reply.json.optString("saved")}." else reply.error
-            } catch (error: IOException) { error.message ?: "Couldn't reach your PC." }
+                val reply = Aurora.get(this).upload(name, size, sha, open)
+                when {
+                    reply.ok -> "Saved on the PC in Documents › From phone as ${reply.json.optString("saved")}."
+                    reply.status >= 500 -> queueTranscript(name, bytes)   // closed, or a passing problem
+                    else -> reply.error                     // refused: the transcript is still on screen
+                }
+            } catch (error: IOException) { queueTranscript(name, bytes) }
             runOnUiThread { status.setTextColor(p.muted); status.text = message }
         }
+    }
+
+    /**
+     * The PC is away: the transcript waits in the phone's private storage (the offline queue) and goes to
+     * the PC's "From phone" folder when it's back. Returns what to tell you.
+     */
+    private fun queueTranscript(name: String, bytes: ByteArray): String {
+        Offline.enqueue(this, "upload", JSONObject().put("name", name).put("text", String(bytes, Charsets.UTF_8)))
+        return "Your PC isn't reachable: the transcript goes to Documents › From phone when it's back."
     }
 
     override fun onDestroy() {

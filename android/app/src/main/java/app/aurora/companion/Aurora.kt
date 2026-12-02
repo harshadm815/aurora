@@ -20,7 +20,33 @@ class Reply(val status: Int, val json: JSONObject, val audio: ByteArray? = null)
     val error: String get() = json.optString("error", "Something went wrong (HTTP $status).")
 }
 
+/**
+ * No route reached AURORA on the PC (refused, unreachable, unknown address, not the PC's certificate,
+ * nothing answering over the cable before the request was sent), so the request certainly wasn't
+ * received. Any other IOException from [Aurora.call] or [Aurora.post] means the request may have reached
+ * the PC (say the answer timed out, or the cable was pulled while it worked): don't do it again some other
+ * way, or it may happen twice.
+ */
 class NotConnected : IOException("Can't reach your PC. Plug in the cable, or be on your home Wi-Fi with AURORA open.")
+
+/**
+ * True when something answers a bare "GET /" at [host]:[port] within [timeoutMs] (any byte back). Over the
+ * USB cable, Android's adb accepts every connection on the phone even when nothing listens on the PC, and
+ * then closes it without a byte, so a refused connect can't tell. This asks before the real request is
+ * sent: if nothing answers, the request was certainly never received (NotConnected). Once the real request
+ * is on its way, a closed connection is never taken as "not connected": the PC may have it.
+ */
+internal fun answersAt(host: String, port: Int, timeoutMs: Int): Boolean = try {
+    java.net.Socket().use { socket ->
+        socket.connect(java.net.InetSocketAddress(host, port), timeoutMs)
+        socket.soTimeout = timeoutMs
+        val request = "GET / HTTP/1.1\r\nHost: $host:$port\r\nConnection: close\r\n\r\n"
+        socket.getOutputStream().apply { write(request.toByteArray()); flush() }
+        socket.getInputStream().read() >= 0
+    }
+} catch (error: IOException) {
+    false
+}
 
 /**
  * The connection to AURORA on the PC, like an account the phone is signed in to.
@@ -36,6 +62,7 @@ class Aurora private constructor(context: Context) {
             shared ?: synchronized(this) { shared ?: Aurora(context.applicationContext).also { shared = it } }
     }
 
+    private val appContext: Context = context.applicationContext ?: context
     val prefs = context.getSharedPreferences("aurora", Context.MODE_PRIVATE)
     private val random = SecureRandom()
 
@@ -74,8 +101,13 @@ class Aurora private constructor(context: Context) {
         route = Protocol.USB_BASE
     }
 
+    /**
+     * Forgets the PC (you signed out, or the PC disconnected this phone): the pairing, the phone's key and
+     * the read-only copy of the secure memory with its key, which no pull can renew or delete any more.
+     */
     fun forget() {
         prefs.edit().clear().apply()
+        SecureCopy.wipe(appContext)
         PhoneKey.delete()
         route = null
         Live.routeChanged(null)
@@ -128,6 +160,7 @@ class Aurora private constructor(context: Context) {
     }
 
     private fun connectCall(base: String, path: String): java.net.Socket {
+        if (base == Protocol.USB_BASE && !cableAnswers()) throw NotConnected()
         val url = URL(base)
         val socket: java.net.Socket = try {
             if (base.startsWith("https://")) {
@@ -203,10 +236,13 @@ class Aurora private constructor(context: Context) {
     /**
      * Sends a file to the PC's "From phone" folder. [sha256] (hex) is signed with the request, so the PC
      * keeps the file only if every byte arrives as it was; [open] gives the file's bytes ([size] of them).
+     * [op] (a queued change's id, letters, digits, - and _) goes in the signed path, so the PC saves a file
+     * sent again after a lost answer only once.
      */
-    fun upload(name: String, size: Long, sha256: String, open: () -> java.io.InputStream,
+    fun upload(name: String, size: Long, sha256: String, open: () -> java.io.InputStream, op: String? = null,
                progress: (Long) -> Unit = {}): Reply = onAnyRoute { base ->
-        val path = "/api/file?name=" + java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        var path = "/api/file?name=" + java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        if (!op.isNullOrEmpty()) path += "&op=" + java.net.URLEncoder.encode(op, "UTF-8")
         val connection = signedConnection(base, "POST", path, 120_000, sha256)
         try {
             connection.setRequestProperty("Content-Type", "application/octet-stream")
@@ -251,6 +287,7 @@ class Aurora private constructor(context: Context) {
 
     /** A signed request, not yet connected ([bodyHash]: the signed SHA-256 of a streamed body). */
     private fun signedConnection(base: String, method: String, path: String, timeoutMs: Int, bodyHash: String?): HttpURLConnection {
+        if (base == Protocol.USB_BASE && !cableAnswers()) throw NotConnected()
         val connection = try {
             URL(base + path).openConnection() as HttpURLConnection
         } catch (error: IOException) {
@@ -272,6 +309,12 @@ class Aurora private constructor(context: Context) {
             if (bodyHash != null) Protocol.canonicalHash(method, path, time, nonce, bodyHash)
             else Protocol.canonical(method, path, time, nonce, ByteArray(0))))
         return connection
+    }
+
+    /** Over the USB cable: true when AURORA on the PC answers at all (see [answersAt]), asked before sending. */
+    private fun cableAnswers(): Boolean {
+        val url = URL(Protocol.USB_BASE)
+        return answersAt(url.host, url.port, 2000)
     }
 
     private fun reply(connection: HttpURLConnection, signed: Boolean): Reply {
@@ -360,6 +403,8 @@ class Aurora private constructor(context: Context) {
 
     private fun send(base: String, method: String, path: String, body: ByteArray, signed: Boolean,
                      timeoutMs: Int = 10_000, type: String = "application/json"): Reply {
+        // Over the cable, adb takes the connection even when AURORA isn't there: ask before sending.
+        if (base == Protocol.USB_BASE && !cableAnswers()) throw NotConnected()
         val connection = try {
             URL(base + path).openConnection() as HttpURLConnection
         } catch (error: IOException) {
@@ -396,8 +441,10 @@ class Aurora private constructor(context: Context) {
             } catch (error: IOException) {
                 throw NotConnected()
             }
+            // From here on the PC may have the request: a failure is a plain IOException (it may be doing
+            // it), never NotConnected, on every route (a pulled cable included).
             if (method == "POST") connection.outputStream.use { it.write(body) }
-            val status = connection.responseCode           // a slow answer (read timeout) is a real error
+            val status = connection.responseCode             // a slow answer (read timeout) is a real error
             if (connection.getHeaderField("Server")?.startsWith("AURORA") != true) throw NotConnected()
             val stream = if (status < 400) connection.inputStream else connection.errorStream
             if (status == 200 && connection.contentType?.startsWith("audio/") == true) {

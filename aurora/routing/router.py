@@ -19,7 +19,7 @@ from aurora.config import settings
 from aurora.routing import decision as targets
 from aurora.routing.decision import RouteDecision
 from aurora.routing.intent import Intent
-from aurora.routing import automation_rules, email_rules, knowledge_rules, memory_rules, news_rules
+from aurora.routing import automation_rules, email_rules, knowledge_rules, memory_rules, news_rules, todo_rules
 from aurora.routing.numbers_rule import numbers_rule
 from aurora.tool_plugins.calculator import CalculationError, evaluate
 
@@ -852,7 +852,7 @@ def develop_rule(original: str, body: str) -> RouteDecision | None:
 
 
 _EXPLICIT_COMMANDS = {Intent.REMEMBER, Intent.FORGET, Intent.MEMORY_CONTROL, Intent.EPISODES, Intent.ROUTINES,
-                      Intent.SCHEDULE, Intent.UNDO, Intent.DEVELOP}
+                      Intent.SCHEDULE, Intent.UNDO, Intent.DEVELOP, Intent.TODO}
 
 DEFAULT_RULES: tuple[Rule, ...] = (
     automation_rules.schedule_rule,      # first: "every day at 7 turn on …" is a task, never a switch now
@@ -875,6 +875,7 @@ DEFAULT_RULES: tuple[Rule, ...] = (
     health_rule,
     devices_rule,
     reminders_rule,
+    todo_rules.todo_rule,
     briefing_rule,
     automation_rules.apps_rule,
     automation_rules.files_rule,

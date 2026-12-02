@@ -238,10 +238,10 @@ object Health {
 
     // ------------------------------------------------------------------ to the PC
 
-    /** The days to send to AURORA on the PC, or null if sharing is off or nothing changed since last time. */
+    /** The last 30 days to send to AURORA on the PC, or null if sharing is off or nothing changed since last time. */
     fun pending(context: Context): JSONObject? {
         if (!on(context) || !sharing(context)) return null
-        val body = JSONObject().put("days", JSONArray(recent(context, 14)))
+        val body = JSONObject().put("days", JSONArray(recent(context, KEEP_DAYS)))      // all the phone keeps
         return if (body.toString() == prefs(context).getString("health_sent", null)) null else body
     }
 

@@ -9,6 +9,10 @@ its answers) but has no way to change them.
 - AURORA's side gets a VaultReader: read-only, no write methods, entries as frozen copies. Chat's
   "remember" / "forget" and AURORA's own learning only ever touch the ordinary memory.
 - Self-development can't change this file or its page (aurora/develop/fence.py).
+- A read-only copy on your phone (for AURORA there while the PC is away) only if you switch it on while
+  unlocked: the "phone copy" flag lives inside the encrypted data, and only a VaultSession can change it.
+  The phone's Sync asks GET /api/vault; with the flag off it gets nothing (and deletes its copy). A file
+  that can't be read just then is an error there, never "off", so the phone keeps the copy it has.
 
 Honest limits: DPAPI ties the data to your Windows account, so another program running as you could
 decrypt it (or put back an older copy of the file, which also has the older wrong-PIN count), and whoever
@@ -114,18 +118,39 @@ class VaultReader:
 
     def __init__(self, store=None):
         self._data = _Data(store)
-        self._cache: tuple[int, float, tuple[VaultEntry, ...]] | None = None
+        # (generation, when, entries, phone copy on, the read failed)
+        self._cache: tuple[int, float, tuple[VaultEntry, ...], bool, bool] | None = None
+
+    def _read(self, strict: bool = False) -> tuple[tuple[VaultEntry, ...], bool]:
+        """The entries and the phone-copy flag. A file that can't be read gives nothing, or with [strict]
+        raises VaultError (so "couldn't read" is never taken for "nothing there" or "switched off")."""
+        cache = self._cache
+        if cache and cache[0] == _generation and time.monotonic() - cache[1] < 10 and not (strict and cache[4]):
+            return cache[2], cache[3]
+        failed = False
+        try:
+            data = self._data.load()
+        except VaultError:
+            if strict:
+                raise
+            data, failed = {"entries": []}, True
+        found = tuple(VaultEntry(int(r["id"]), str(r["text"]), float(r.get("updated", 0))) for r in data["entries"])
+        self._cache = (_generation, time.monotonic(), found, data.get("phone_copy") is True, failed)
+        return found, self._cache[3]
 
     def entries(self) -> tuple[VaultEntry, ...]:
-        if self._cache and self._cache[0] == _generation and time.monotonic() - self._cache[1] < 10:
-            return self._cache[2]
-        try:
-            rows = self._data.load()["entries"]
-        except VaultError:
-            rows = []
-        found = tuple(VaultEntry(int(r["id"]), str(r["text"]), float(r.get("updated", 0))) for r in rows)
-        self._cache = (_generation, time.monotonic(), found)
-        return found
+        return self._read()[0]
+
+    def phone_copy(self) -> bool:
+        """True if you chose (while unlocked) to keep a read-only copy on your phone."""
+        return self._read()[1]
+
+    def phone_entries(self) -> tuple[VaultEntry, ...] | None:
+        """What goes to your phone: every entry if you switched the phone copy on, None if it's off.
+        Raises VaultError if the file can't be read just now: that isn't "off", and the phone mustn't
+        delete its copy over it."""
+        found, on = self._read(strict=True)
+        return found if on else None
 
     def context_lines(self) -> list[str]:
         return [entry.text for entry in self.entries()]
@@ -250,6 +275,17 @@ class VaultSession:
         data["entries"] = kept
         self._data.save(data)
         return True
+
+    def phone_copy(self) -> bool:
+        self._check(touch=False)
+        return self._data.load().get("phone_copy") is True
+
+    def set_phone_copy(self, on: bool) -> None:
+        """Keep (or stop keeping) a read-only copy on your phone. Only you, unlocked, can change this."""
+        self._check()
+        data = self._data.load()
+        data["phone_copy"] = bool(on)
+        self._data.save(data)
 
     def change_pin(self, new_pin: str) -> None:
         self._check()

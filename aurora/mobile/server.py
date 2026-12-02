@@ -41,25 +41,39 @@ API (JSON):
     POST /api/memories/edit {"id", "value"} / POST /api/memories/delete {"id"}   (if allowed)
     POST /api/clear                        → clears the shared conversation (memories stay)
     POST /api/history/import {"text", "reply"} → an exchange the phone had offline joins the conversation
+    POST /api/health/days {"days"}         → steps, sleep and screen time from the phone
+    POST /api/reminders  {"text", "due"}   → a reminder made on the phone while the PC was away
+    GET  /api/todos                        → the to-do list; POST /api/todos {"uid", "text", "changed_at"},
+    POST /api/todos/done {"uid", "done", "changed_at"}, POST /api/todos/delete {"uid", "changed_at"}
+        (changed_at: when the phone made the change, epoch seconds.) When the to-do list itself can't
+        take a change (its file can't be read, or 500 items aren't done yet) these answer 423 {"error"}:
+        only the to-do list is stuck, so the phone keeps that change, skips it and sends the rest.
+    GET  /api/vault                        → a read-only copy of the secure memory, only if you allowed it
+        there and this phone may see memories; else {"on": false, "entries": [], "reason"} (the phone
+        deletes its copy). 503 if the file can't be read just now (the phone keeps its copy).
+    GET  /api/phone/setup                  → what the phone needs to answer on its own (contact, town)
     GET  /api/email/report                 → the latest end-of-day email report (if this phone may see it)
     POST /api/control    {"action"}        → "pause", "start" or "stop_speaking" only
     (While AURORA is closed, the phone helper answers only status, connection and "start": launcher.py.)
     POST /api/unpair                       → this phone disconnects itself
-    POST /api/file?name=N  (the file)      → {"saved", "folder"}: kept in "From phone", never overwriting
+    POST /api/file?name=N  (the file)      → {"saved", "folder"}: kept in "From phone", never overwriting;
+                                             with &op=O (a queued upload) saved once, then {"saved", "duplicate"}
     GET  /api/file?id=I                    → a file you sent from the PC (files.py)
 """
 
 import json
 import logging
+import sqlite3
 import ssl
 import threading
+from datetime import datetime, timedelta
 from http import HTTPStatus
 from pathlib import Path
 from urllib.parse import quote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from aurora.config import settings
-from aurora.mobile.devices import DeviceStore, PairingError
+from aurora.mobile.devices import LOG_KEEP_DAYS, DeviceStore, PairingError
 from aurora.mobile.events import EventHub
 from aurora.mobile.files import FileError, Outbox, receive
 from aurora.mobile.signing import NonceCache, SignatureError, verify
@@ -82,6 +96,12 @@ MAX_CONNECTIONS = 16
 # While AURORA is closed the phone helper (launcher.py) serves only these, and only "start" as a command.
 CLOSED_ROUTES = {("GET", "/api/status"), ("GET", "/api/connection"), ("POST", "/api/control")}
 CLOSED_MESSAGE = "AURORA is closed on your PC. Start it from the app (Home or Control)."           # the phone uses 2-3 at once (events, a request, a call)
+# Changes the phone may queue while the PC is away, each under an op id, so a retry is applied once.
+OP_ROUTES = {("POST", "/api/chat"), ("POST", "/api/memories"), ("POST", "/api/memories/edit"),
+             ("POST", "/api/memories/delete"), ("POST", "/api/history/import"), ("POST", "/api/reminders"),
+             ("POST", "/api/todos"), ("POST", "/api/todos/done"), ("POST", "/api/todos/delete")}
+# What a retry is told about the first try: ids and flags only, never what you wrote.
+OP_RESULT_KEYS = ("id", "skipped", "kept_pc")
 
 
 def host_name(host: str | None) -> str:
@@ -96,6 +116,98 @@ def host_allowed(host: str | None, extra: tuple[str, ...] = ()) -> bool:
     name = host_name(host)
     return name in LOCAL_NAMES or name in extra or any(
         name.endswith(suffix) and len(name) > len(suffix) for suffix in settings.MOBILE_HOST_SUFFIXES)
+
+
+def valid_op(op) -> str | None:
+    """The id of a change the phone queued (letters, digits, - and _ only, 8-64 long), or None."""
+    if isinstance(op, str) and 8 <= len(op) <= 64 and op.replace("-", "").replace("_", "").isalnum():
+        return op
+    return None
+
+
+class OpBook:
+    """Which queued phone changes are running now or already applied, and what they gave back.
+
+    A change is marked applied in the device store (applied_ops) *before* it runs, so a retry that
+    arrives while it's still running, or after its reply was lost, or after the PC restarted mid-way,
+    is answered "duplicate" and never runs it again. If it fails before doing anything, the mark is
+    taken back so the phone's retry can do it. Results keep only ids and flags (OP_RESULT_KEYS); a
+    received file's name is kept in memory only."""
+
+    def __init__(self, store: DeviceStore):
+        self.store = store
+        self.lock = threading.Lock()
+        self.running: set[str] = set()
+        self.names: dict[str, str] = {}               # op -> the name a phone upload was saved under
+        with self._connect() as db:
+            db.execute("CREATE TABLE IF NOT EXISTS op_results (op TEXT PRIMARY KEY, result TEXT NOT NULL, "
+                       "time TEXT NOT NULL)")
+
+    def _connect(self):
+        return sqlite3.connect(self.store.path)
+
+    def begin(self, op: str) -> dict | None:
+        """None: it's this request's to run (now marked). Else what the earlier try left: {"pending", ...}."""
+        with self.lock:
+            if op in self.running:
+                return {"pending": True}
+            if self.store.op_applied(op):
+                return {"pending": False, **self.result(op)}
+            self.store.mark_op(op)
+            self.running.add(op)
+            return None
+
+    def finish(self, op: str, result) -> None:
+        kept = {key: result[key] for key in OP_RESULT_KEYS if isinstance(result, dict) and key in result}
+        now = datetime.now()
+        try:
+            with self._connect() as db:
+                if kept:
+                    db.execute("INSERT OR REPLACE INTO op_results VALUES (?, ?, ?)",
+                               (op, json.dumps(kept), now.isoformat()))
+                db.execute("DELETE FROM op_results WHERE time < ?",
+                           ((now - timedelta(days=LOG_KEEP_DAYS)).isoformat(),))
+        finally:
+            with self.lock:
+                self.running.discard(op)
+
+    def fail(self, op: str) -> None:
+        """It didn't happen (refused, or AURORA wasn't ready): forget the mark so a retry can do it."""
+        with self.lock:
+            try:
+                with self._connect() as db:
+                    db.execute("DELETE FROM applied_ops WHERE op = ?", (op,))
+            finally:
+                self.running.discard(op)
+
+    def result(self, op: str) -> dict:
+        try:
+            with self._connect() as db:
+                row = db.execute("SELECT result FROM op_results WHERE op = ?", (op,)).fetchone()
+            data = json.loads(row[0]) if row else {}
+        except (sqlite3.Error, ValueError):
+            return {}
+        return {key: data[key] for key in OP_RESULT_KEYS if isinstance(data, dict) and key in data}
+
+    # Uploads: marked only once the file is saved (a half-sent file must stay retryable).
+
+    def begin_upload(self, op: str) -> dict | None:
+        with self.lock:
+            if op in self.running:
+                return {"pending": True}
+            if self.store.op_applied(op):
+                return {"pending": False, "saved": self.names.get(op, "")}
+            self.running.add(op)
+            return None
+
+    def finish_upload(self, op: str, name: str | None) -> None:
+        with self.lock:
+            if name is not None:
+                self.store.mark_op(op)
+                self.names[op] = name
+                while len(self.names) > 500:
+                    self.names.pop(next(iter(self.names)))
+            self.running.discard(op)
 
 
 class ApiError(Exception):
@@ -202,6 +314,7 @@ class Handler(BaseHTTPRequestHandler):
         server = self.server
         store, bridge = server.store, server.bridge
         device = None
+        self._opened = None                             # the queued change this request is applying (OpBook)
         try:
             closed = getattr(bridge, "closed", False)
             if path == "/api/file":                    # streamed: checked against the signed SHA-256 as it arrives
@@ -277,10 +390,8 @@ class Handler(BaseHTTPRequestHandler):
                 result = server.connection()
             elif (method, path) == ("GET", "/api/history"):
                 result = {"messages": bridge.history(40)}
-            elif (method, path) in (("POST", "/api/chat"), ("POST", "/api/memories"), ("POST", "/api/memories/edit"),
-                                    ("POST", "/api/memories/delete"), ("POST", "/api/history/import")) \
-                    and self._already_applied(raw):
-                result = {"ok": True, "duplicate": True, "reply": ""}
+            elif (method, path) in OP_ROUTES and (earlier := self._begin_op(path, raw)) is not None:
+                result = earlier                          # applied already, or still running: never twice
             elif (method, path) == ("POST", "/api/chat"):
                 text = " ".join(str(self._parse(raw).get("text", "")).split())[:4000]
                 if not text:
@@ -288,8 +399,13 @@ class Handler(BaseHTTPRequestHandler):
                 if bridge.pending() and not device.allow_actions:
                     raise ApiError(HTTPStatus.FORBIDDEN, "AURORA is waiting for an answer to an action. This phone "
                                                          "isn't allowed to approve actions, so answer it on the PC.")
-                result = bridge.chat(text, device.name)
-                self._mark_applied(raw)
+                try:
+                    result = bridge.chat(text, device.name)
+                except TimeoutError:
+                    self._finish_op(None)                 # AURORA still finishes it: a retry mustn't run it again
+                    raise
+                except RuntimeError as error:             # paused, or the model failed: nothing was done
+                    raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(error)) from None
             elif (method, path) == ("GET", "/api/today"):
                 result = {"briefing": bridge.briefing(), "reminders": bridge.reminders(),
                           "earlier": bridge.earlier_reminders()}
@@ -329,7 +445,6 @@ class Handler(BaseHTTPRequestHandler):
                     raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(error))
                 if not done:
                     raise ApiError(HTTPStatus.NOT_FOUND, "That memory isn't there any more.")
-                self._mark_applied(raw)
                 result = {"ok": True, "kept_pc": done == "kept"}
             elif (method, path) == ("POST", "/api/history/import"):
                 data = self._parse(raw)
@@ -341,8 +456,29 @@ class Handler(BaseHTTPRequestHandler):
                     bridge.import_exchange(text, reply, device.name)
                 except RuntimeError as error:
                     raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(error))
-                self._mark_applied(raw)
                 result = {"ok": True}
+            elif (method, path) == ("POST", "/api/reminders"):
+                result = self._reminder(raw)
+            elif (method, path) == ("GET", "/api/todos"):
+                from aurora.automation.todos import TodoError
+                try:
+                    result = {"todos": bridge.todos(),
+                              "generation": getattr(bridge, "todo_generation", lambda: "")()}
+                except TodoError as error:                # the file is there but Windows can't read it
+                    raise ApiError(HTTPStatus.LOCKED, str(error))
+            elif path in ("/api/todos", "/api/todos/done", "/api/todos/delete") and method == "POST":
+                result = self._todo(path, raw)
+            elif (method, path) == ("GET", "/api/vault"):
+                from aurora.memory.vault import VaultError
+                if not device.allow_memories:             # a phone you don't trust with memories gets none
+                    result = {"on": False, "entries": [], "reason": "not_allowed"}
+                else:
+                    try:
+                        result = bridge.vault_copy()
+                    except VaultError as error:           # can't be read just now: not "switched off"
+                        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(error))
+            elif (method, path) == ("GET", "/api/phone/setup"):
+                result = bridge.phone_setup()
             elif (method, path) == ("POST", "/api/health/days"):
                 days = self._parse(raw).get("days")
                 if not isinstance(days, list):
@@ -364,18 +500,80 @@ class Handler(BaseHTTPRequestHandler):
                 result = {"ok": True}
             else:
                 raise ApiError(HTTPStatus.NOT_FOUND, "Not found.")
+            self._finish_op(result)
             store.log(device.name, what, "allowed")
             self._json(HTTPStatus.OK, result)
         except ApiError as error:
+            self._fail_op()
             if path == "/api/file" and method == "POST":
                 self.close_connection = True           # the unread file mustn't be taken for the next request
             if device is not None:
                 store.log(device.name, path[5:], "refused")
             self._json(error.status, {"error": str(error)})
         except Exception:
+            self._fail_op()
             logger.exception("Mobile: request failed")
             self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Something went wrong on the PC."})
 
+
+    def _reminder(self, raw: bytes) -> dict:
+        """A reminder the phone set while the PC was away (its local time, "YYYY-MM-DDTHH:MM")."""
+        from datetime import datetime
+        data = self._parse(raw)
+        due = str(data.get("due", ""))
+        try:
+            if len(due) != 16 or due[10] != "T":
+                raise ValueError(due)
+            when = datetime.fromisoformat(due)
+        except ValueError:
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Bad request.")
+        try:
+            added = self.server.bridge.add_reminder(str(data.get("text", "")), when)
+        except RuntimeError as error:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(error))
+        except ValueError as error:                      # already REMINDER_MAX_ACTIVE set
+            raise ApiError(HTTPStatus.CONFLICT, str(error))
+        return {"ok": True, **added}
+
+    def _todo(self, path: str, raw: bytes) -> dict:
+        """A to-do change the phone made (maybe offline, with when it was made)."""
+        from aurora.automation.todos import KEPT, UID, TodoError
+        bridge = self.server.bridge
+        data = self._parse(raw)
+        uid = data.get("uid")
+        if path != "/api/todos" or uid is not None:
+            if not isinstance(uid, str) or not UID.match(uid):
+                raise ApiError(HTTPStatus.BAD_REQUEST, "Bad request.")
+        try:
+            changed_at = float(data["changed_at"]) if data.get("changed_at") is not None else None
+        except (TypeError, ValueError):
+            raise ApiError(HTTPStatus.BAD_REQUEST, "Bad request.")
+        try:
+            if path == "/api/todos":
+                text = " ".join(str(data.get("text", "")).split())
+                if not text:
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Type what to add to your to-do list.")
+                bridge.add_todo(text, uid, changed_at)
+                result = {"ok": True}
+            elif path == "/api/todos/done":
+                done = data.get("done")
+                if not isinstance(done, bool):
+                    raise ApiError(HTTPStatus.BAD_REQUEST, "Bad request.")
+                changed = bridge.todo_done(uid, done, changed_at)
+                if not changed:
+                    raise ApiError(HTTPStatus.NOT_FOUND, "That to-do item isn't there any more.")
+                result = {"ok": True, "kept_pc": changed == KEPT}
+            else:
+                removed = bridge.delete_todo(uid, changed_at)     # already gone is fine: it's gone
+                result = {"ok": True, "kept_pc": removed == KEPT}
+        except TodoError as error:
+            # The text and uid were checked above: what's left is a full list, or a file Windows can't read.
+            # 423 (not 503, "AURORA isn't ready"): only the to-do list is stuck, so the phone keeps this
+            # change for later and still sends chats, memories and the rest.
+            raise ApiError(HTTPStatus.LOCKED, str(error))
+        except RuntimeError as error:
+            raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, str(error))
+        return result
 
     @staticmethod
     def _op(raw: bytes) -> str | None:
@@ -384,18 +582,51 @@ class Handler(BaseHTTPRequestHandler):
             op = json.loads(raw or b"{}").get("op")
         except (ValueError, AttributeError):
             return None
-        if isinstance(op, str) and 8 <= len(op) <= 64 and op.replace("-", "").replace("_", "").isalnum():
-            return op
-        return None
+        return valid_op(op)
 
-    def _already_applied(self, raw: bytes) -> bool:
+    def _begin_op(self, path: str, raw: bytes) -> dict | None:
+        """None: this request applies the change (its op is now marked). Else the answer for a retry."""
         op = self._op(raw)
-        return op is not None and self.server.store.op_applied(op)
+        if op is None:
+            return None
+        earlier = self.server.ops.begin(op)
+        if earlier is None:
+            self._opened = op
+            return None
+        pending = earlier.pop("pending")
+        if path == "/api/reminders" and "id" not in earlier and "skipped" not in earlier:
+            earlier.update(self._reminder_there(raw))        # applied before the PC kept results
+        return {"ok": True, "duplicate": True, "reply": "", "pending": pending, **earlier}
 
-    def _mark_applied(self, raw: bytes) -> None:
-        op = self._op(raw)
+    def _reminder_there(self, raw: bytes) -> dict:
+        try:
+            data = self._parse(raw)
+            found = self.server.bridge.find_reminder(str(data.get("text", "")), str(data.get("due", "")))
+        except Exception:                                   # only a nicety: the retry is answered anyway
+            return {}
+        return {"id": found} if found is not None else {}
+
+    def _finish_op(self, result) -> None:
+        op, self._opened = self._opened, None
         if op is not None:
-            self.server.store.mark_op(op)
+            self.server.ops.finish(op, result)
+
+    def _fail_op(self) -> None:
+        op, self._opened = self._opened, None
+        if op is not None:
+            self.server.ops.fail(op)
+
+    def _drain(self, length: int, limit: int) -> bool:
+        """Reads and drops a body of ``length`` bytes (at most ``limit``); False if it couldn't all be read."""
+        if length < 0 or length > limit:
+            return False
+        left = length
+        while left:
+            chunk = self.rfile.read(min(256 * 1024, left))
+            if not chunk:
+                return False
+            left -= len(chunk)
+        return True
 
     def _file(self, method: str, device, query: dict) -> None:
         server = self.server
@@ -404,6 +635,21 @@ class Handler(BaseHTTPRequestHandler):
                 length = int(self.headers.get("Content-Length") or 0)
             except ValueError:
                 raise ApiError(HTTPStatus.BAD_REQUEST, "Bad request.")
+            # op=... (in the signed path) names a queued upload: one whose reply was lost isn't saved twice.
+            op = valid_op(query.get("op"))
+            if op is not None:
+                earlier = server.ops.begin_upload(op)
+                if earlier is not None:
+                    # Read and drop the body (it's on its way anyway): closing on an unread body can reset
+                    # the connection, and a phone that sees no answer would send the file again and again.
+                    if not self._drain(length, server.max_file):
+                        self.close_connection = True
+                    if earlier["pending"]:              # the first try is still arriving: keep it queued
+                        raise ApiError(HTTPStatus.SERVICE_UNAVAILABLE, "That file is still arriving. Try again.")
+                    server.store.log(device.name, "file", "duplicate")
+                    self._json(HTTPStatus.OK, {"saved": earlier["saved"], "duplicate": True})
+                    return
+            saved = None
             try:
                 saved = receive(self.rfile, length, Path(server.files_dir), str(query.get("name", "")),
                                 self.headers.get("X-Aurora-Content-Sha256", ""), server.max_file)
@@ -414,6 +660,9 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 logger.warning("Mobile: a file from the phone couldn't be saved")
                 raise ApiError(HTTPStatus.INTERNAL_SERVER_ERROR, "The PC couldn't save that file.")
+            finally:
+                if op is not None:
+                    server.ops.finish_upload(op, saved.name if saved is not None else None)
             server.store.log(device.name, "file", "received")   # never the file's name
             try:
                 server.bridge.file_received(saved, device.name)
@@ -527,6 +776,7 @@ class MobileServer:
         self.events = events or EventHub()
         self.speech = speech
         self.call_lock = threading.Lock()
+        self.ops = OpBook(self.store)
         self._http: _Http | None = None
         self._thread: threading.Thread | None = None
 
@@ -550,6 +800,7 @@ class MobileServer:
         http.events = self.events
         http.speech = self.speech
         http.call_lock = self.call_lock
+        http.ops = self.ops
         http.outbox = self.outbox
         http.files_dir = self.files_dir or settings.MOBILE_FILES_DIR     # looked up now (tests change it)
         http.max_file = settings.MOBILE_MAX_FILE_BYTES

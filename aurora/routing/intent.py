@@ -24,6 +24,7 @@ class Intent(Enum):
     HEALTH = "health"               # The user's own heart rate / blood oxygen.
     DEVICES = "devices"             # Control or check a smart device (always confirmed).
     REMINDER = "reminder"           # Set, list or cancel reminders and timers.
+    TODO = "todo"                   # Add, list, tick off or remove to-do items (shared with the phone).
     RESEARCH = "research"           # A research session run by the agent team.
     APPS = "apps"                   # Open or close a program from the APPS allow-list.
     FILES = "files"                 # Tidy an allowed folder (previewed, confirmed, undoable).
